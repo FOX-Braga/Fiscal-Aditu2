@@ -1,0 +1,65 @@
+# ---- Configuração local e segredos -----------------------------------------
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.pem
+*.key
+*.crt
+*.cer
+*.jks
+*.keystore
+secrets/
+**/secrets/
+
+# ---- Dados fiscais reais e dumps (nunca versionar) --------------------------
+*.dump
+*.sql.gz
+*.backup
+/data/
+/xml-reais/
+**/real-data/
+
+# ---- Logs e evidências de execução local ------------------------------------
+*.log
+logs/
+/tmp/
+
+# ---- Java / Maven ------------------------------------------------------------
+target/
+!.mvn/wrapper/maven-wrapper.jar
+*.class
+hs_err_pid*
+
+# ---- Node / Frontend ---------------------------------------------------------
+node_modules/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+playwright-report/
+test-results/
+
+# ---- Python ------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+
+# ---- IDEs e sistema ---------------------------------------------------------
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Claude Code (configuração local do desenvolvedor) ---------------------
+.claude/settings.local.json

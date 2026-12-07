@@ -1,0 +1,21 @@
+# Architecture Decision Records
+
+| ADR | Título | Status | Origem |
+|---|---|---|---|
+| ADR-001 | Monólito modular com processos separados; sem microsserviços prematuros | Aceita | Implementação Rev. 2.0, seção 05 |
+| ADR-002 | PostgreSQL como fonte de verdade dos estados; broker não substitui banco | Aceita | Implementação Rev. 2.0, seção 05 |
+| ADR-003 | Objetos XML imutáveis com hash SHA-256; XML nunca reconstruído | Aceita | Implementação Rev. 2.0, seção 05 |
+| ADR-004 | Integrações externas atrás de portas; modo simulado nunca confundido com produção | Aceita | Implementação Rev. 2.0, seção 05 |
+| ADR-005 | Acesso web e implantação centralizada | Aceita | Implementação Rev. 2.0, seção 05 |
+| ADR-006 | Escrita externa desabilitada por padrão; aprovação humana no piloto | Aceita | Implementação Rev. 2.0, seção 05 |
+| ADR-007 | API REST própria sob o prefixo `/api/v1` | Aceita | Implementação Rev. 2.0, seção 05 |
+| ADR-008 | RPO alvo preliminar de 15 min e RTO de 4 h | Aceita (meta a validar) | Implementação Rev. 2.0, seção 05 |
+| [ADR-009](ADR-009-armazenamento-duplo.md) | Documento recuperado é guardado no cofre próprio e entregue ao SIEG | Aceita | Decisão do responsável, 07/12/2026 |
+| [ADR-010](ADR-010-estrutura-do-monorepo.md) | Estrutura do monorepositório, módulos e processos | Aceita | Resolve a divergência D05 |
+| [ADR-011](ADR-011-conectores-e-configuracao.md) | Conectores por fornecedor, modos de integração e localização de configuração e segredos | Aceita | Esta revisão |
+
+As ADR-001 a 008 estão descritas em `docs/reference/Fiscal_Audit_Implementacao.md` (seção 05) e serão
+transcritas para arquivos próprios na Fase 01, sem alteração de conteúdo.
+
+Modelo de nova ADR: contexto, decisão, alternativas consideradas, consequências, status e data.
+Uma ADR aceita não é editada; uma mudança gera nova ADR que a substitui.
