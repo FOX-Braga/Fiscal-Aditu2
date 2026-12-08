@@ -2,6 +2,7 @@ import { useIntegrations } from '../api/queries';
 import { authTestLabel, documentationLabel, integrationHealthLabel, integrationModeLabel } from '../domain/labels';
 import { formatDateTime } from '../lib/format';
 import { IconLock } from '../components/icons';
+import { SiegConnection } from '../components/SiegConnection';
 import { EmptyState, PageHeader, Panel, QueryState, StatusTag } from '../components/ui';
 
 export function IntegrationsPage() {
@@ -10,13 +11,13 @@ export function IntegrationsPage() {
     <>
       <PageHeader
         title="Integrações"
-        description="Fontes e destinos fiscais. Nenhuma integração real está ativa: todas funcionam em modo simulado até haver credenciais autorizadas e contrato confirmado na documentação oficial."
+        description="Acompanhe as fontes da demonstração."
       />
+      {import.meta.env.DEV ? <SiegConnection /> : null}
       <div className="mt-5 flex items-start gap-3 rounded-md border border-rule bg-surface px-4 py-3 text-sm text-ink-soft">
         <IconLock className="mt-0.5 shrink-0 text-muted" />
         <p>
-          O envio ao SIEG está desligado. Para ligar, são exigidas três condições: integração testada com credencial real,
-          escrita habilitada na configuração e aprovação de um supervisor para cada nota.
+          O envio de XML ao SIEG está desligado. As integrações da lista abaixo usam dados de demonstração.
         </p>
       </div>
       <Panel className="mt-5">

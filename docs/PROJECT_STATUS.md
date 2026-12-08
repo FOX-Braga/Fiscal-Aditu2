@@ -1,4 +1,4 @@
-﻿# Status do Fiscal Audit
+# Status do Fiscal Audit
 
 Atualizado em 08/12/2026. Base inspecionada: commit `361130e`.
 
@@ -37,3 +37,20 @@ Adicionado por pedido do responsável, à frente da ordem de fases ([ADR-012](ad
 - A aplicação continua em demonstração, com chamadas e escritas externas desativadas. A credencial compartilhada no chat não foi persistida. O [procedimento local do OpenBao](../infra/openbao/README.md) registra o caminho de cadastro da credencial substituta. O conector e a homologação autorizada ainda estão pendentes.
 
 - OpenBao local reiniciado a pedido do desenvolvedor. O volume exclusivo do cofre foi recriado e a API confirmou `initialized: false`.
+
+## Consulta local ao SIEG
+
+- A tela Integrações oferece teste de conexão real com a API direta do SIEG em desenvolvimento. A ponte temporária lê `kv/SIEG` no OpenBao, consulta o intervalo de NSUs e retorna apenas o resultado da verificação. Os dados do painel continuam demonstrativos. Veja o [ADR-013](adr/ADR-013-consulta-local-sieg.md).
+- Para executar o fluxo real a partir do painel, o processo do Vite precisa receber um token de leitura do OpenBao conforme o [README do frontend](../apps/web/README.md).
+
+## Diagnóstico do ADN
+
+- O HTTP 503 exibido no painel pertence à massa de demonstração. Os detalhes da integração, auditoria e histórico agora identificam esse cenário.
+- O Swagger de Produção Restrita não retornou código HTTP no teste local. Sem certificado, o Schannel encontrou um alerta TLS. Com o certificado instalado, o Schannel não conseguiu adquirir a credencial e o Windows retornou `0x80090016` ao abrir a chave privada. A causa dessa falha de chave ainda depende de verificar o provedor e a conta do Windows que executará a integração.
+- O script [Test-AdnConnection.ps1](../scripts/powershell/Test-AdnConnection.ps1) usa um certificado explicitamente selecionado por impressão digital e repositório do Windows. Ele testa apenas o Swagger oficial de Produção Restrita e mantém a validação TLS. A distribuição real segue sem validação autenticada.
+
+## Homologação de serviços fiscais
+
+- O diagnóstico PowerShell também seleciona SEFIN, distribuição NF-e, distribuição CT-e e a página de homologação de Campo Grande/MS. As sondagens acessam metadados públicos ou o portal; a configuração de certificado é feita por impressão digital e não exporta a chave privada.
+- A página municipal vigente documenta a migração para RTC/DPS e a descontinuação do ABRASF. A página da aplicação de homologação retornou HTTP 200. O endpoint DPS de emissão não foi chamado.
+- A matriz [Integrações](integrations/README.md) registra os resultados sem certificado, a configuração do Windows e os limites de cada sondagem. A validação autenticada continua pendente até haver uma chave privada utilizável pela conta executora.

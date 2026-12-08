@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/renderApp';
 
 describe('Painel', () => {
@@ -138,10 +138,26 @@ describe('Recuperações', () => {
 });
 
 describe('Integrações e histórico', () => {
-  it('nenhuma integração aparece como real', async () => {
+  it('mantém as integrações do inventário em modo simulado', async () => {
     renderApp('/integracoes');
     expect(await screen.findAllByText('Simulada')).toHaveLength(6);
     expect(screen.queryByText('Produção')).not.toBeInTheDocument();
+  });
+
+  it('mostra o resultado da consulta real somente depois do clique', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ message: 'Conexão confirmada.' }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      renderApp('/integracoes');
+      const button = screen.getByRole('button', { name: 'Testar conexão' });
+      expect(fetchMock).not.toHaveBeenCalled();
+      await user.click(button);
+      expect(await screen.findByText('Conexão confirmada.')).toBeInTheDocument();
+      expect(fetchMock).toHaveBeenCalledWith('/api/local/sieg/connection', expect.objectContaining({ method: 'POST' }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('o histórico registra a tentativa de acesso negada', async () => {

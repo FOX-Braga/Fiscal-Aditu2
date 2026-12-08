@@ -14,6 +14,7 @@
 | [ADR-010](ADR-010-estrutura-do-monorepo.md) | Estrutura do monorepositório, módulos e processos | Aceita | Resolve a divergência D05 |
 | [ADR-011](ADR-011-conectores-e-configuracao.md) | Conectores por fornecedor, modos de integração e localização de configuração e segredos | Aceita | Esta revisão |
 | [ADR-012](ADR-012-frontend-em-modo-demonstracao.md) | Frontend em modo demonstração antes do backend | Aceita | Pedido do responsável, 08/12/2026 |
+| [ADR-013](ADR-013-consulta-local-sieg.md) | Verificação local da API direta do SIEG | Aceita | Pedido do responsável, 08/12/2026 |
 
 As ADR-001 a 008 estão descritas em `docs/reference/Fiscal_Audit_Implementacao.md` (seção 05) e serão
 transcritas para arquivos próprios na Fase 01, sem alteração de conteúdo.

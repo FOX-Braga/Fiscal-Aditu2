@@ -77,8 +77,7 @@ function DemoBanner() {
       className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 bg-demo px-6 py-2 text-sm text-demo-ink"
     >
       <p>
-        <strong className="font-semibold">Modo demonstração.</strong> Empresas, notas e valores são fictícios. Nenhum
-        sistema real (SIEG, ADN, SEFIN, prefeituras) é consultado.
+        <strong className="font-semibold">Modo demonstração.</strong> Empresas, notas e valores são fictícios.
       </p>
       <div className="flex items-center gap-4">
         <label className="flex cursor-pointer items-center gap-2">

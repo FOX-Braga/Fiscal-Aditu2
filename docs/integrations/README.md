@@ -113,12 +113,47 @@ Status de cada integração (níveis do `CLAUDE.md`): `simulada` → `documentad
 
 Não há contrato único: cada município ou provedor (padrões ABRASF e sistemas próprios) tem web service, autenticação e portal próprios. RPA só em portal autorizado, sem contornar CAPTCHA ou MFA.
 
+### Campo Grande/MS
+
+A página municipal de Lote RPS informa a adoção do padrão nacional RTC/DPS e a descontinuação do ABRASF em produção a partir de 01/08/2026. O WSDL ABRASF divulgado em março é histórico. O hostname do comunicado não resolveu no teste; o hostname alternativo encontrado retornou 404. A aplicação web de homologação atualmente indicada pela Prefeitura respondeu HTTP 200. [Página municipal de Lote RPS](https://www.campogrande.ms.gov.br/sefaz/lote-rps).
+
+O endpoint municipal de homologação divulgado para DPS é `https://nfse2-cgr.dsfweb.com.br/notafiscal-adn-ws/api/adn/dps`. Ele pertence ao fluxo de emissão. O Fiscal Audit usa o ADN para distribuição de NFS-e por NSU e a SEFIN para recuperação por chave quando o documento está disponível. A página municipal não confirmou uma API de distribuição independente da Prefeitura. A pesquisa e os testes não executaram emissão nem consulta de documentos.
+
 **O que obter:**
 
 - [ ] Lista de municípios das 130 empresas, com quantidade de empresas por município.
 - [ ] Para cada município: se aderiu ao padrão nacional, qual provedor usa e se há web service de consulta.
 - [ ] Credenciais de acesso municipal, quando exigidas, por canal seguro.
 - [ ] Priorizar os municípios que concentram mais empresas e mais divergências.
+
+### Diagnóstico de certificado em homologação
+
+Execute o [script de diagnóstico](../../scripts/powershell/Test-AdnConnection.ps1) sob a conta do Windows que utilizará a chave. Ele faz GET no Swagger, no WSDL ou na página de homologação. Um HTTP 200 confirma a resposta desse endereço, enquanto a autorização para consultar documentos depende de um teste posterior com empresa piloto.
+
+Se a política padrão bloquear scripts locais, use uma sessão aprovada para executá-los. A verificação foi feita em um processo inicializado com `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned`, sem alterar a política persistente.
+
+| Serviço | Resultado sem certificado | Operação prevista no Fiscal Audit |
+|---|---|---|
+| ADN | Falha no handshake TLS; sem resposta HTTP | Distribuição NFS-e por NSU |
+| SEFIN | HTTP 403 | Consulta de NFS-e por chave |
+| NF-e / Ambiente Nacional | HTTP 403 no WSDL | Distribuição de DF-e, se incluída no escopo |
+| CT-e / Ambiente Nacional | HTTP 403 no WSDL | Distribuição de CT-e, se incluída no escopo |
+| Campo Grande/MS | HTTP 200 na página da aplicação RTC de homologação | Diagnóstico do portal; distribuição pelo ADN quando disponível |
+
+Sondagem pública, sem selecionar certificado:
+
+```powershell
+& .\scripts\powershell\Test-AdnConnection.ps1 -Public -Service ADN,SEFIN,NFe,CTe,CampoGrande
+```
+
+Para o teste com mTLS, instale o certificado autorizado e sua chave privada no repositório pessoal da conta executora. Para A3, o provedor do dispositivo precisa estar acessível nessa conta. Escolha a impressão digital localmente. O perfil de Campo Grande verifica apenas a página pública e continua sem certificado.
+
+```powershell
+$thumbprint = Read-Host 'Impressão digital do certificado autorizado'
+& .\scripts\powershell\Test-AdnConnection.ps1 -Store CurrentUser -Thumbprint $thumbprint -Service ADN,SEFIN,NFe,CTe
+```
+
+O certificado já encontrado em `LocalMachine\My` falhou ao abrir a chave privada (`0x80090016`), e o teste Schannel não chegou à resposta HTTP. A seleção por impressão digital pode ser repetida automaticamente quando houver um certificado cuja chave funcione sob a conta executora. A configuração definitiva dos conectores do worker usará referências por empresa no OpenBao.
 
 ---
 

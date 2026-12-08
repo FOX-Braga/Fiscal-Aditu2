@@ -561,7 +561,7 @@ function buildBlockedAndInconclusive(b: Builder, companies: Map<string, Company>
 
   b.log({ at: ts(200), actor: 'Sistema', actorKind: 'SISTEMA', category: 'AUDITORIA', outcome: 'ALERTA', companyId: c.id, summary: 'Captura do SIEG interrompida na página 7 de 12. Cursor mantido; auditoria inconclusiva.' });
   b.log({ at: ts(-600), actor: 'Sistema', actorKind: 'SISTEMA', category: 'CERTIFICADO', outcome: 'FALHA', companyId: d.id, summary: 'Certificado digital expirado. Consultas da empresa suspensas.' });
-  b.log({ at: ts(215), actor: 'Sistema', actorKind: 'SISTEMA', category: 'INTEGRACAO', outcome: 'FALHA', companyId: e.id, summary: 'ADN respondeu HTTP 503 em 3 tentativas. Circuito aberto até 14:00.' });
+  b.log({ at: ts(215), actor: 'Sistema', actorKind: 'SISTEMA', category: 'INTEGRACAO', outcome: 'FALHA', companyId: e.id, summary: 'Cenário simulado: HTTP 503 do ADN após 3 tentativas. Circuito aberto até 14:00.' });
   b.log({ at: ts(250), actor: 'Carlos Mendes (demonstração)', actorKind: 'USUARIO', category: 'ACESSO', outcome: 'NEGADO', companyId: d.id, summary: 'Tentativa de abrir uma empresa fora da carteira do usuário. Acesso negado e registrado.' });
   b.log({ at: ts(240), actor: 'Sistema', actorKind: 'SISTEMA', category: 'AUDITORIA', outcome: 'SUCESSO', companyId: f.id, summary: 'Comparação concluída: 318 documentos em comum, nenhuma divergência.' });
 
@@ -607,7 +607,7 @@ function buildBlockedAndInconclusive(b: Builder, companies: Map<string, Company>
       startedAt: ts(210),
       finishedAt: ts(216),
       sources: [
-        { source: 'ADN', role: 'REFERENCIA', completeness: 'INDISPONIVEL', note: 'HTTP 503 em 3 tentativas (espera de 2 s, 8 s e 31 s). Circuito aberto até 14:00.' },
+        { source: 'ADN', role: 'REFERENCIA', completeness: 'INDISPONIVEL', note: 'Cenário simulado: HTTP 503 em 3 tentativas (espera de 2 s, 8 s e 31 s). Circuito aberto até 14:00.' },
         { source: 'SIEG', role: 'DESTINO', completeness: 'COMPLETA', documentCount: 154, capturedAt: ts(212) },
       ],
     },
@@ -692,7 +692,7 @@ function buildIntegrations(): Integration[] {
       authenticatedTest: 'PENDENTE',
       writeEnabled: false,
       health: 'DEGRADADA',
-      healthDetail: 'Simulação: falhas intermitentes (HTTP 503) na última hora.',
+      healthDetail: 'Cenário simulado de HTTP 503. A conexão real com o ADN ainda não foi validada.',
       checkedAt,
       pendingFromVendor: ['Decidir entre certificado por empresa ou procuração do escritório', 'Teste autenticado na produção restrita'],
     },

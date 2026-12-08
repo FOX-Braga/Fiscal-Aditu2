@@ -1,9 +1,7 @@
 # Fiscal Audit — Frontend (`apps/web`)
 
-Interface web do Fiscal Audit. **Nesta versão funciona só em modo demonstração:** todos os
-dados são fictícios e gerados no próprio navegador. Nenhum sistema real (SIEG, ADN, SEFIN,
-SEFAZ, prefeituras, Domínio) é consultado, e a interface avisa isso numa faixa fixa em todas
-as telas.
+Interface web do Fiscal Audit. Os dados das telas de auditoria são fictícios e gerados no navegador.
+Em desenvolvimento local, a tela Integrações oferece uma verificação real da conexão com a API direta do SIEG.
 
 ## Como rodar
 
@@ -28,6 +26,30 @@ O servidor de desenvolvimento escuta só em `127.0.0.1`: nada fica exposto na re
 | `npm run verify` | Os quatro acima, em sequência; é o que a CI deve rodar |
 
 ## Roteiro de teste manual
+
+### Conexão local com o SIEG
+
+O Vite oferece um adaptador temporário apenas em desenvolvimento, em `127.0.0.1`. O navegador recebe apenas o resultado da verificação. O adaptador lê `kv/SIEG` (KV v2), campo `TOKEN_TESTE`, gera um JWT no SIEG e consulta o intervalo de NSUs. Ele descarta o intervalo retornado e não tem operações de envio.
+
+No OpenBao, crie uma política ACL chamada `sieg-local-read` e emita um token de curta duração com essa política.
+
+```hcl
+path "kv/data/SIEG" {
+  capabilities = ["read"]
+}
+```
+
+Com o servidor de desenvolvimento anterior parado, rode no PowerShell a partir de `apps/web`:
+
+```powershell
+$baoCredential = Read-Host 'Token de leitura do OpenBao' -AsSecureString
+$env:FISCAL_AUDIT_LOCAL_BAO_TOKEN = [System.Net.NetworkCredential]::new('', $baoCredential).Password
+try { npm run dev } finally { Remove-Item Env:FISCAL_AUDIT_LOCAL_BAO_TOKEN -ErrorAction SilentlyContinue }
+```
+
+Abra **Integrações → API direta do SIEG → Testar conexão**. O token de leitura fica no processo local e a chave SIEG permanece no cofre. A consulta precisa de acesso HTTPS a `api.sieg.com`.
+
+### Fluxos de demonstração
 
 1. **Painel** (`/`): seis empresas fictícias. Cada linha tem uma faixa de conciliação: barra em
    escala real (em comum / ausentes / só no SIEG) e um quadrado por nota com problema.
