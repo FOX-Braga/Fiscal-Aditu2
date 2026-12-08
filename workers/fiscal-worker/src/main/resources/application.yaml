@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: fiscal-audit-worker
+  main:
+    banner-mode: "off"
+
+# Porta interna apenas para sondas; nunca publicada fora da rede Docker.
+server:
+  port: ${FA_WORKER_MANAGEMENT_PORT:8081}
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      show-components: never

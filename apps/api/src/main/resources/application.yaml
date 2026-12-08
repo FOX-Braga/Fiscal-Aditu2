@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: fiscal-audit-api
+  main:
+    banner-mode: "off"
+
+server:
+  port: ${FA_API_PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      show-components: never
