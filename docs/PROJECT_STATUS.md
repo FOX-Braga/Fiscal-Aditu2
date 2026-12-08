@@ -1,0 +1,39 @@
+﻿# Status do Fiscal Audit
+
+Atualizado em 08/12/2026. Base inspecionada: commit `361130e`.
+
+## Fase 00 — Contexto e diagnóstico
+
+**Status: parcial.** O contexto está consolidado em [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md). A fundação Java existente corresponde a parte da Fase 01. O histórico inspecionado não registra aceite formal de uma fase.
+
+| Critério de aceite | Resultado |
+|---|---|
+| Inventariar documentação e decisões | CLAUDE.md, referências, arquitetura e ADRs identificados. Os quatro hashes do inventário conferem. A leitura direta dos PDFs permanece pendente. |
+| Identificar o código existente e as lacunas | O reactor Maven inclui `shared-kernel`, API e worker fiscal. O núcleo tem UUIDs tipados para empresa e escritório, CNPJ numérico e alfanumérico, competência e valores monetários. API e worker têm sondas de saúde e bloqueiam as demais rotas por padrão. |
+| Verificar o ambiente e estabelecer o estado do build | Java 21.0.13.1, Python 3.12.10, distribuição Maven 3.10.2 e Docker Compose 5.8.1 encontrados. Node não foi localizado no PATH. O daemon Docker não respondeu. O wrapper falhou na inicialização. O Maven local em modo offline não encontrou o parent Spring Boot 4.2.0 no cache. Compilação, testes e cobertura permanecem sem resultado nesta sessão. |
+| Mapear dependências externas | A [matriz de integrações](integrations/README.md) registra contratos parciais e testes autenticados pendentes. Nenhum serviço fiscal foi consultado nesta sessão. |
+| Registrar pendências e retomada | Completar a leitura direta dos PDFs e confirmar o build e o ambiente. Retomar a fundação já iniciada após o aceite da Fase 00 e a autorização para a Fase 01. |
+
+A arquitetura documentada descreve o alvo. O repositório versionado ainda não contém frontend, RPA, Compose, pipeline CI, persistência ou conectores. OIDC, isolamento por empresa e o fluxo fiscal completo ainda não têm implementação verificada. A proteção atual das rotas é provisória.
+
+## Correspondência de fases
+
+A numeração de execução segue o CLAUDE.md. Na Rev. 2.0, P01 e P05 contribuem para o diagnóstico e o planejamento. I01 abrange partes das fases 01–03. P02–P03 mapeiam os contratos da Fase 04. I02 e I04–I07 cobrem a captura, a auditoria, a recuperação, a entrega e a interface das fases 05–09. I08 distribui-se entre as fases 10–12. As fases 13–14 validam capacidade e demonstração. P04, I03 e I09 correspondem à prova autorizada, aos conectores reais e ao piloto. I10 cobre a expansão da Fase 16.
+
+## Protótipo de frontend em modo demonstração (08/12/2026)
+
+Adicionado por pedido do responsável, à frente da ordem de fases ([ADR-012](adr/ADR-012-frontend-em-modo-demonstracao.md)). Não conclui a Fase 09.
+
+- `apps/web`: React 19 + TypeScript strict + Vite 8 + Tailwind 4 + Radix + TanStack Query + Zod + React Router 7. Telas: painel, empresas, auditorias, divergências, recuperações (com aprovação de envio simulada), integrações e histórico.
+- Opera só com dados fictícios em memória (adaptador de demonstração atrás da porta `FiscalAuditApi`); faixa de aviso fixa em todas as telas. Nenhuma chamada a serviço externo.
+- Verificação executada em 08/12/2026 com Node 24.23.0 (via fnm, fora do PATH da sessão de agente): `npm run verify` concluiu com typecheck, lint, 61 testes aprovados (0 reprovados) e build de produção. `npm audit`: 0 vulnerabilidades. Cobertura não medida.
+- Pendências: login OIDC, adaptador HTTP para `/api/v1`, telas de certificados, documentos, automações, relatórios, usuários e configurações, testes E2E com Playwright, divisão do pacote JS (563 KB).
+
+## Ambiente local e preparação do SIEG (08/12/2026)
+
+- Docker Desktop iniciado. O Compose local define PostgreSQL 17.12, RabbitMQ 4.3.8 e OpenBao 2.7.3 com volumes persistentes. As senhas geradas no `.env` pertencem somente à infraestrutura local.
+- Os três contêineres estão em execução. Verificação local: PostgreSQL retornou `1` em `SELECT 1`, RabbitMQ respondeu ao ping, e OpenBao respondeu na porta 8200 com `initialized: false`, aguardando a custódia das chaves de desbloqueio.
+- API e worker iniciados com os JARs já existentes. Ambos retornaram `UP` em `/actuator/health` nas portas locais 8080 e 8081. O Vite que já estava ativo retornou HTTP 200 na porta 5173. A suíte do painel aprovou 61 testes com um worker e timeout ampliado, após dois timeouts na primeira execução.
+- A aplicação continua em demonstração, com chamadas e escritas externas desativadas. A credencial compartilhada no chat não foi persistida. O [procedimento local do OpenBao](../infra/openbao/README.md) registra o caminho de cadastro da credencial substituta. O conector e a homologação autorizada ainda estão pendentes.
+
+- OpenBao local reiniciado a pedido do desenvolvedor. O volume exclusivo do cofre foi recriado e a API confirmou `initialized: false`.

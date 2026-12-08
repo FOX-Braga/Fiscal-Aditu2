@@ -63,3 +63,5 @@ desktop.ini
 
 # ---- Claude Code (configuração local do desenvolvedor) ---------------------
 .claude/settings.local.json
+# Configuração de preview local (contém caminho absoluto do Node desta máquina)
+.claude/launch.json
