@@ -49,6 +49,25 @@ Adicionado por pedido do responsável, à frente da ordem de fases ([ADR-012](ad
 - O Swagger de Produção Restrita não retornou código HTTP no teste local. Sem certificado, o Schannel encontrou um alerta TLS. Com o certificado instalado, o Schannel não conseguiu adquirir a credencial e o Windows retornou `0x80090016` ao abrir a chave privada. A causa dessa falha de chave ainda depende de verificar o provedor e a conta do Windows que executará a integração.
 - O script [Test-AdnConnection.ps1](../scripts/powershell/Test-AdnConnection.ps1) usa um certificado explicitamente selecionado por impressão digital e repositório do Windows. Ele testa apenas o Swagger oficial de Produção Restrita e mantém a validação TLS. A distribuição real segue sem validação autenticada.
 
+## ADN autenticado e Domínio/Onvio (09/12/2026)
+
+Testes manuais somente de leitura, autorizados pelo desenvolvedor. Detalhes e evidências na [matriz de integrações](integrations/README.md), seções 2 e 6.
+
+- **Certificado:** e-CNPJ A1 importado em `CurrentUser\My` pela conta executora. A chave privada abriu, e o diagnóstico retornou HTTP 200 no ADN e na SEFIN em produção restrita. O erro `0x80090016` não se repetiu.
+- **Contrato do ADN:** a especificação OpenAPI oficial foi baixada com o certificado. Ela tem três operações GET: `/DFe/{NSU}`, `/DFe/PrimeiroNSU/{data}` e `/NFSe/{ChaveAcesso}/Eventos`.
+- **Distribuição do ADN:**
+  - Sem `cnpjConsulta`, a resposta foi `REJEICAO` sem código de erro, em produção restrita e em produção.
+  - Com `cnpjConsulta`, a resposta foi HTTP 200 com uma NFS-e, tanto em produção restrita (próprio CNPJ, `CnpjBase`) quanto em produção (outra empresa, `Procuracao`).
+  - O XML veio em GZip + base64, com raiz `<NFSe>` e assinatura XMLDSIG.
+  - Os XMLs foram descartados após a verificação. CNPJs e conteúdo fiscal não foram registrados.
+- **Estratégia de certificados:** o e-CNPJ do escritório com procuração de cada empresa é tecnicamente viável. Pendências:
+  - levantar quais empresas outorgaram procuração;
+  - leitura em lote e paginação;
+  - limites de requisição;
+  - regra de avanço do NSU.
+- **Domínio/Onvio:** as quatro chaves de teste do Onvio não foram avaliadas. O gateway exige um token OAuth da Thomson Reuters (`client_id`/`client_secret` de empresa de software), que o escritório não possui. A especificação oficial não tem operação para ler notas importadas. Por isso, o Domínio não é necessário para o cara-crachá ADN × SIEG.
+- Não houve alteração de código nem teste automatizado. Nada foi commitado.
+
 ## Homologação de serviços fiscais
 
 - O diagnóstico PowerShell também seleciona SEFIN, distribuição NF-e, distribuição CT-e e a página de homologação de Campo Grande/MS. As sondagens acessam metadados públicos ou o portal; a configuração de certificado é feita por impressão digital e não exporta a chave privada.

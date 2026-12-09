@@ -1,8 +1,9 @@
 # Integrações externas — o que obter de cada fornecedor
 
-**Verificação documental:** 07/12/2026, por pesquisa web. **Nenhuma chamada autenticada foi feita.**
-Nenhum endpoint abaixo está liberado para código; contratos só entram em `contracts/external/` após
-leitura do documento oficial vigente.
+**Verificação documental:** 07/12/2026, por pesquisa web. **Atualização em 09/12/2026:** o ADN foi
+testado com certificado em produção restrita e em produção (somente leitura, seção 2); o Domínio/Onvio
+foi sondado sem credencial OAuth (seção 6). Nenhum endpoint abaixo está liberado para código; contratos
+só entram em `contracts/external/` após leitura do documento oficial vigente.
 
 Legenda de confiabilidade:
 
@@ -52,7 +53,53 @@ Status de cada integração (níveis do `CLAUDE.md`): `simulada` → `documentad
 ## 2. ADN — Ambiente de Dados Nacional da NFS-e
 
 **Papel no fluxo:** inventário de referência (distribuição de NFS-e e eventos por NSU) e primeira fonte de XML original.
-**Status:** documentada (parcial). Teste autenticado pendente.
+**Status:** autenticada e testada (leitura unitária, 09/12/2026). Leitura em lote, paginação e limites pendentes. Não autorizada para produção.
+
+### Contrato confirmado (09/12/2026)
+
+Fonte: especificação OpenAPI 3.0.1 oficial "API NFS-e - ADN Contribuinte" v1, baixada com certificado em
+`https://adn.producaorestrita.nfse.gov.br/contribuintes/swagger/v1/swagger.json`. A especificação não declara
+`servers`; a base usada e respondida é `https://adn.producaorestrita.nfse.gov.br/contribuintes` (produção restrita)
+e `https://adn.nfse.gov.br/contribuintes` (produção).
+
+| Operação | Uso no Fiscal Audit |
+|---|---|
+| `GET /DFe/{NSU}` — documentos a partir do NSU (exclusive). Query: `cnpjConsulta` (14 dígitos), `cpfConsulta` (11), `lote` (bool) | Inventário e XML original |
+| `GET /DFe/PrimeiroNSU/{data}` — primeiro NSU gerado na data (`yyyy-MM-dd`, data de geração do NSU, não de emissão) | Ponto de partida por período |
+| `GET /NFSe/{ChaveAcesso}/Eventos` — eventos da nota | Situação fiscal (cancelamento etc.) |
+
+- **Autenticação:** mTLS com certificado ICP-Brasil A1 ou A3, CNPJ ou CPF, com "Autenticação do Cliente". TLS 1.2+. Sem cabeçalho de autenticação.
+- **Autorização da consulta** (`TipoConsulta` na resposta): `InscricaoCertificado` (próprio titular), `CnpjBase` (mesmos 8 dígitos do certificado, sem procuração) ou `Procuracao` (outra inscrição que outorgou procuração ao titular no Portal de Serviços da Receita Federal). Sem procuração: E2245.
+- **Resposta:** JSON `LoteDistribuicaoNSUResponseConsulta` com `StatusProcessamento` (`REJEICAO`, `NENHUM_DOCUMENTO_LOCALIZADO`, `DOCUMENTOS_LOCALIZADOS`), `LoteDFe[]` (`NSU`, `ChaveAcesso`, `TipoDocumento`, `TipoEvento`, `ArquivoXml`, `DataHoraGeracao`), `Erros[]`, `Alertas[]`, `TipoAmbiente`.
+- **XML:** `ArquivoXml` é GZip + base64. Verificado: descompacta em `<NFSe>` no namespace `http://www.sped.fazenda.gov.br/nfse`, com assinatura XMLDSIG.
+- **Erros documentados:** E2210–E2214 (certificado), E2220/E2230/E2240 (404, nada localizado), E2241, E2243–E2247, E999 (falha não tratada).
+- **Limites de taxa e tamanho máximo do lote:** não informados na especificação.
+
+### Comportamento observado, fora da especificação
+
+- **`cnpjConsulta` obrigatório na prática.** `GET /DFe/{NSU}` sem `cnpjConsulta` retornou HTTP 400 `REJEICAO` com `Erros` vazio, em produção restrita (NSU 0 e 1, com e sem `lote`) e em produção. Com o próprio CNPJ do certificado em `cnpjConsulta`, a mesma consulta retornou 200. Relatos de desenvolvedores descrevem a mesma mudança desde novembro de 2026 ([exemplo](https://github.com/ticarbovapt/carbohub-gestao/pull/948)). O conector deve sempre enviar `cnpjConsulta`.
+- **[Indício]** Com `lote=false`, o ADN devolveria o documento seguinte ao NSU informado ([relato](https://github.com/omartelo/nfse4j/pull/4)). Validar antes de implementar o avanço do cursor.
+- HTTP 400 `REJEICAO` com `Erros` vazio deve ser tratado como falha da fonte (auditoria inconclusiva), nunca como lote vazio.
+
+### Evidências (09/12/2026, somente leitura)
+
+Certificado e-CNPJ A1 (AC SOLUTI RFB v5, válido até 24/08/2027) instalado em `CurrentUser\My` da conta executora.
+CNPJs, impressão digital e conteúdo fiscal não são registrados no repositório. Os XMLs foram lidos em memória
+(DTD e entidades externas bloqueadas) e descartados.
+
+| Ambiente | Chamada | Resultado |
+|---|---|---|
+| Produção restrita | `GET /DFe/PrimeiroNSU/2026-12-01` | 404 `NENHUM_DOCUMENTO_LOCALIZADO` (certificado aceito) |
+| Produção restrita | `GET /DFe/0` e `/DFe/1`, sem `cnpjConsulta` | 400 `REJEICAO`, `Erros` vazio |
+| Produção restrita | `GET /DFe/0?cnpjConsulta=<CNPJ do certificado>&lote=false` | 200 `DOCUMENTOS_LOCALIZADOS`, `CnpjBase`, 1 NFS-e |
+| Produção (autorizada) | `GET /DFe/0?lote=false` | 400 `REJEICAO`, `Erros` vazio |
+| Produção (autorizada) | `GET /DFe/0?cnpjConsulta=<empresa com procuração>&lote=false` | 200 `DOCUMENTOS_LOCALIZADOS`, `Procuracao`, 1 NFS-e |
+
+Conclusão: um e-CNPJ do escritório consulta outras empresas pelo ADN quando cada uma outorga procuração ao
+titular do certificado. A estratégia `office_power_of_attorney` do `.env.example` é viável; falta levantar quais
+empresas têm procuração.
+
+### Pesquisa documental anterior (07/12/2026)
 
 | Aspecto | Situação |
 |---|---|
@@ -60,22 +107,23 @@ Status de cada integração (níveis do `CLAUDE.md`): `simulada` → `documentad
 | Operação | **[Oficial]** Método `GET /DFe/{NSU}` de distribuição, atualizado na v1.1 para suportar alternância de perfis e **procurações**. URL base exata a confirmar no Swagger. |
 | Autenticação | **[Oficial]** Certificado digital de transmissão (o manual lista erros de certificado inválido e revogado). **[Indício]** mTLS com certificado ICP-Brasil A1 da empresa. |
 | Escopo do CNPJ | **[Oficial]** A consulta pode usar CNPJ diferente do certificado desde que tenham o mesmo **CNPJ raiz**. |
-| Procuração | **[Oficial]** Suporte a procurações citado na v1.1; **[Desconhecido]** se permite que o certificado do escritório consulte as 130 empresas. Ponto que define quantos certificados serão necessários. |
-| Lote / limites | **[Indício]** Até 50 documentos por lote, compactados GZip + Base64. **[Desconhecido]** limites de taxa. |
+| Procuração | **[Oficial]** Suporte a procurações citado na v1.1. **Confirmado em 09/12/2026:** o certificado do escritório consultou outra empresa com `TipoConsulta=Procuracao`. |
+| Lote / limites | **[Indício]** Até 50 documentos por lote, compactados GZip + Base64. GZip + Base64 confirmado; tamanho do lote e limites de taxa **[Desconhecido]**. |
 
 **O que obter:**
 
-- [ ] Decisão: certificado **A1 de cada empresa** ou **e-CNPJ do escritório com procuração** (confirmar viabilidade no manual v1.1).
-- [ ] Certificados A1 (.pfx) das empresas piloto e respectivas senhas, entregues por canal seguro, nunca pelo chat.
+- [x] Decisão técnica: o **e-CNPJ do escritório com procuração** funciona (09/12/2026). Falta a decisão formal do escritório.
+- [ ] Levantar quais das 130 empresas outorgaram procuração ao titular do certificado do escritório.
 - [ ] Autorização formal de cada empresa para o escritório consultar seus documentos fiscais.
-- [ ] Leitura integral do manual v1.1 e do Swagger: URL base, formato, paginação, limites, condição de fim da distribuição e janela histórica.
+- [x] Swagger: URL base, formato e erros confirmados.
+- [ ] Leitura em lote, paginação até o fim da fila, avanço do NSU com `lote=false`, limites e janela histórica.
 
 ---
 
 ## 3. SEFIN Nacional
 
 **Papel no fluxo:** recuperação individual de NFS-e e eventos pela chave de acesso.
-**Status:** documentada (parcial). Teste autenticado pendente. **Uso restrito a consultas.**
+**Status:** documentada (parcial). Conexão mTLS aceita em produção restrita (09/12/2026); consulta de nota pendente. **Uso restrito a consultas.**
 
 | Aspecto | Situação |
 |---|---|
@@ -132,10 +180,10 @@ Execute o [script de diagnóstico](../../scripts/powershell/Test-AdnConnection.p
 
 Se a política padrão bloquear scripts locais, use uma sessão aprovada para executá-los. A verificação foi feita em um processo inicializado com `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned`, sem alterar a política persistente.
 
-| Serviço | Resultado sem certificado | Operação prevista no Fiscal Audit |
-|---|---|---|
-| ADN | Falha no handshake TLS; sem resposta HTTP | Distribuição NFS-e por NSU |
-| SEFIN | HTTP 403 | Consulta de NFS-e por chave |
+| Serviço | Resultado sem certificado | Com e-CNPJ (09/12/2026) | Operação prevista no Fiscal Audit |
+|---|---|---|---|
+| ADN | Falha no handshake TLS; sem resposta HTTP | HTTP 200 | Distribuição NFS-e por NSU |
+| SEFIN | HTTP 403 | HTTP 200 | Consulta de NFS-e por chave |
 | NF-e / Ambiente Nacional | HTTP 403 no WSDL | Distribuição de DF-e, se incluída no escopo |
 | CT-e / Ambiente Nacional | HTTP 403 no WSDL | Distribuição de CT-e, se incluída no escopo |
 | Campo Grande/MS | HTTP 200 na página da aplicação RTC de homologação | Diagnóstico do portal; distribuição pelo ADN quando disponível |
@@ -153,26 +201,37 @@ $thumbprint = Read-Host 'Impressão digital do certificado autorizado'
 & .\scripts\powershell\Test-AdnConnection.ps1 -Store CurrentUser -Thumbprint $thumbprint -Service ADN,SEFIN,NFe,CTe
 ```
 
-O certificado já encontrado em `LocalMachine\My` falhou ao abrir a chave privada (`0x80090016`), e o teste Schannel não chegou à resposta HTTP. A seleção por impressão digital pode ser repetida automaticamente quando houver um certificado cuja chave funcione sob a conta executora. A configuração definitiva dos conectores do worker usará referências por empresa no OpenBao.
+O certificado já encontrado em `LocalMachine\My` falhou ao abrir a chave privada (`0x80090016`), e o teste Schannel não chegou à resposta HTTP. Em 09/12/2026, um e-CNPJ A1 importado em `CurrentUser\My` pela própria conta executora abriu a chave e obteve HTTP 200 no ADN e na SEFIN. A configuração definitiva dos conectores do worker usará referências por empresa no OpenBao.
+
+Ao chamar o script por `powershell.exe`, use `-Command "& .\scripts\powershell\Test-AdnConnection.ps1 ... -Service ADN,SEFIN"`. Com `-File`, a lista `ADN,SEFIN` chega como um único texto e falha na validação do parâmetro.
 
 ---
 
 ## 6. Domínio / Onvio (Thomson Reuters)
 
 **Papel no fluxo:** fora da escrita no MVP. Uso previsto apenas para conferir se o documento recuperado chegou à escrita fiscal.
-**Status:** documentada (parcial).
+**Status:** documentada (parcial). Bloqueada por falta de credencial OAuth de integrador. Não é necessária para o cara-crachá ADN × SIEG.
 
 | Aspecto | Situação |
 |---|---|
-| Documentação | Central do desenvolvedor: https://www.dominiosistemas.com.br/lp-centraldodesenvolvedor-api/ e portal Thomson Reuters (Onvio BR Accounting API). |
-| Autenticação | **[Oficial]** Onvio BR Accounting API usa OAuth 2.0 (token de acesso). **[Oficial]** A integração para ERPs usa **chave de integração cadastrada por empresa cliente** no Onvio (menu API, "Nova habilitação"). |
-| Operações de leitura | **[Desconhecido]** Se a API permite consultar notas já importadas na escrita fiscal. Sem isso, a conferência no Domínio não é automatizável. |
+| Documentação | Central do desenvolvedor: https://www.dominiosistemas.com.br/lp-centraldodesenvolvedor-api/ e portal Thomson Reuters (Onvio BR Accounting API). Especificações Swagger 2.0 do portal atualizadas pela última vez em 27/01/2023. |
+| Autenticação | **[Oficial]** Token OAuth 2.0 em `POST https://auth.thomsonreuters.com/oauth/token` com `client_id`/`client_secret` emitidos pela Thomson Reuters para a **empresa de software** (contato `api.dominio@thomsonreuters.com`; o pedido inclui Callback URL). O token vai em `Authorization: Bearer`. **[Oficial]** A chave gerada pelo contador no Onvio Gestão (API → Chave → "Nova habilitação") identifica cada empresa cliente e só funciona junto com o token. Uso das chaves liberadas: exclusivo do ERP. |
+| Operações (spec oficial, host `https://api.onvio.com.br`) | `GET /dominio/status/v2/integration/info` (status), `GET /dominio/integration/v2/client/info` (empresas liberadas), `POST /dominio/invoice/v2/batches` (**envio de XML, escrita**), `GET /dominio/invoice/v2/batches/{id}` (status do lote enviado). |
+| Operações de leitura de notas | **Não há** na especificação: nenhuma operação lista notas já importadas na escrita fiscal. A conferência no Domínio não é automatizável pela API documentada. |
+| Sandbox e limites | Não informados. |
+
+**Sondagem de 09/12/2026 (somente GET, sem token OAuth):** quatro chaves de teste por empresa, lidas de
+`kv/dominio` no OpenBao local, foram enviadas em `x-integration-key` para
+`GET /dominio/integration/v1/activation/info` (rota citada na página de suporte do Domínio, ausente da spec do
+portal). Todas, e também chamadas com credenciais inventadas, retornaram HTTP 400 "Failed to decode invalid or
+incorrectly formatted token.": o gateway exige o token Bearer antes de avaliar a chave. Resultado: chaves não
+avaliadas. `POST .../activation/enable`, que gera chave, não foi chamado.
 
 **O que obter:**
 
 - [ ] Confirmação com a Thomson Reuters de que existe API de **consulta** de documentos fiscais importados.
-- [ ] Credenciais OAuth (client id/secret) do escritório, se aplicável, e o processo de chave por empresa.
-- [ ] Documentação vigente e limites.
+- [ ] Cadastro do Fiscal Audit como empresa de software e emissão de `client_id`/`client_secret`, com Callback URL definida.
+- [ ] Documentação vigente, sandbox e limites.
 
 ---
 
@@ -201,3 +260,10 @@ Arquivo gerado no portal pelo escritório, importado por upload (ou RPA autoriza
 - Onvio BR Accounting API — OAuth 2.0: https://developerportal.thomsonreuters.com/onvio-br-accounting-api/documents/authenticating-with-oauth-20
 - Domínio — chave de integração por empresa: https://suporte.dominioatendimento.com/central/faces/solucao.html?codigo=8536
 - SIEG (indício, catálogo de terceiros): https://jentic.com/apis/sieg.com
+
+## Fontes consultadas (09/12/2026)
+
+- ADN Contribuinte, OpenAPI oficial (acesso com certificado): https://adn.producaorestrita.nfse.gov.br/contribuintes/swagger/v1/swagger.json
+- Domínio — Documentação Integração API para ERPs: https://suporte.dominioatendimento.com/central/faces/solucao.html?codigo=8476
+- Onvio BR Accounting API (especificações IntegrationResource, ClientInfoResource, InvoiceIntegrationResource): https://developerportal.thomsonreuters.com/onvio-br-accounting-api
+- Relatos de desenvolvedores sobre `cnpjConsulta` no ADN (não oficiais): https://github.com/ticarbovapt/carbohub-gestao/pull/948, https://github.com/contabilidade-01/PortalFiscal_Nescon/pull/10, https://github.com/omartelo/nfse4j/pull/4

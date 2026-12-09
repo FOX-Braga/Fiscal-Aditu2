@@ -20,6 +20,22 @@
             <groupId>com.fiscalaudit</groupId>
             <artifactId>shared-kernel</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.fiscalaudit</groupId>
+            <artifactId>fiscal-documents</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.fiscalaudit</groupId>
+            <artifactId>reconciliation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.fiscalaudit</groupId>
+            <artifactId>connector-adn</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.fiscalaudit</groupId>
+            <artifactId>connector-sieg</artifactId>
+        </dependency>
         <!-- HTTP apenas para as sondas do actuator, em rede interna. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

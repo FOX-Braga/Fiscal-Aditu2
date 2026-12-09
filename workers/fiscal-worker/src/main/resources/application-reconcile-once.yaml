@@ -1,0 +1,4 @@
+# Execução única de conciliação ADN × SIEG (somente leitura). Sem servidor HTTP.
+spring:
+  main:
+    web-application-type: none

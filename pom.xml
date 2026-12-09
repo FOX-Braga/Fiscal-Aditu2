@@ -24,6 +24,10 @@
 
     <modules>
         <module>modules/shared-kernel</module>
+        <module>modules/fiscal-documents</module>
+        <module>modules/reconciliation</module>
+        <module>connectors/adn</module>
+        <module>connectors/sieg</module>
         <module>apps/api</module>
         <module>workers/fiscal-worker</module>
     </modules>
@@ -50,6 +54,26 @@
             <dependency>
                 <groupId>com.fiscalaudit</groupId>
                 <artifactId>shared-kernel</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.fiscalaudit</groupId>
+                <artifactId>fiscal-documents</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.fiscalaudit</groupId>
+                <artifactId>reconciliation</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.fiscalaudit</groupId>
+                <artifactId>connector-adn</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.fiscalaudit</groupId>
+                <artifactId>connector-sieg</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
