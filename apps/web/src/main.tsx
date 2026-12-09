@@ -9,12 +9,15 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { createApiFromEnvironment } from './api/context';
+import { AccessApp } from './pages/Access';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Elemento #root ausente em index.html');
 
+const identity = import.meta.env.MODE === 'identity' || import.meta.env.VITE_DATA_SOURCE === 'identity';
+
 createRoot(root).render(
   <StrictMode>
-    <App api={createApiFromEnvironment()} />
+    {identity ? <AccessApp /> : <App api={createApiFromEnvironment()} />}
   </StrictMode>,
 );

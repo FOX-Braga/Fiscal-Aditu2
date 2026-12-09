@@ -54,3 +54,22 @@ Adicionado por pedido do responsável, à frente da ordem de fases ([ADR-012](ad
 - O diagnóstico PowerShell também seleciona SEFIN, distribuição NF-e, distribuição CT-e e a página de homologação de Campo Grande/MS. As sondagens acessam metadados públicos ou o portal; a configuração de certificado é feita por impressão digital e não exporta a chave privada.
 - A página municipal vigente documenta a migração para RTC/DPS e a descontinuação do ABRASF. A página da aplicação de homologação retornou HTTP 200. O endpoint DPS de emissão não foi chamado.
 - A matriz [Integrações](integrations/README.md) registra os resultados sem certificado, a configuração do Windows e os limites de cada sondagem. A validação autenticada continua pendente até haver uma chave privada utilizável pela conta executora.
+
+## Login OIDC e administração de CNPJs (08/12/2026)
+
+- Implementação: perfil `identity` da API (BFF com Authorization Code + PKCE S256 no Keycloak 26.8.2, cookie de sessão HttpOnly, CSRF), banco `fiscal_access` com Flyway próprio e painel `/acesso` no modo `dev:identity`. Veja [ACCESS.md](ACCESS.md) e o [ADR-014](adr/ADR-014-identidade-e-vinculos-cnpj.md).
+- Verificação executada: `mvnw -pl apps/api -am verify` aprovou 25 testes da API e 70 do núcleo compartilhado, com 0 falhas.
+  - 13 testes de segurança de identidade.
+  - 1 teste contra PostgreSQL real, em banco descartável `fiscal_access_test`.
+  - 10 testes de segurança e saúde.
+  - 1 teste de arquitetura.
+- O `repackage` final do JAR falhou porque a API já em execução (`java -jar …api-0.1.0-SNAPSHOT.jar`) mantinha o arquivo aberto. O JAR em `target/` não foi regenerado. É preciso parar essa instância e executar `mvnw -pl apps/api -am package` novamente.
+- Frontend: `npm run verify` executou typecheck e lint, aprovou 69 testes com 0 falhas e gerou o build. `npm run build:identity` também gerou o build sem erros.
+- Keycloak local: realm `fiscal-audit` importado, e o documento de descoberta respondeu HTTP 200.
+- Pendências:
+  - Login interativo de ponta a ponta. Depende de o administrador definir a credencial temporária de `administrador-fiscal` no console do Keycloak.
+  - Testes E2E com Playwright.
+  - Integração do painel autenticado com as demais telas, que seguem em demonstração.
+  - Nada foi commitado.
+- Atualização: o OTP foi retirado das ações obrigatórias do realm e dos usuários locais. O login agora usa o tema próprio `fiscal-audit`, em pt-BR, com entrada por e-mail. Veja o [ADR-014](adr/ADR-014-identidade-e-vinculos-cnpj.md).
+- O usuário local `joaogabrielbraaa@gmail.com` foi criado como administrador do painel (`FA_ACCESS_ADMIN_SUBJECT` no `.env`), com senha temporária.

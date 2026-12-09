@@ -9,7 +9,9 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:identity": "vite --mode identity --bypass-lock",
     "build": "tsc -b && vite build",
+    "build:identity": "tsc -b && vite build --mode identity",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint .",

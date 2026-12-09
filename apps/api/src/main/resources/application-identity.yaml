@@ -1,0 +1,28 @@
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+  security:
+    oauth2:
+      client:
+        provider:
+          keycloak:
+            issuer-uri: ${FA_OIDC_ISSUER}
+        registration:
+          keycloak:
+            client-id: ${FA_OIDC_CLIENT_ID:fiscal-audit-bff}
+            client-secret: ${FA_OIDC_CLIENT_SECRET}
+            authorization-grant-type: authorization_code
+            redirect-uri: ${FA_ACCESS_ORIGIN}/login/oauth2/code/keycloak
+            scope: openid,profile
+
+server:
+  address: ${FA_ACCESS_BIND_ADDRESS:127.0.0.1}
+  servlet:
+    session:
+      timeout: 20m
+      cookie:
+        name: FA_SESSION
+        http-only: true
+        secure: ${FA_SESSION_SECURE:true}
+        same-site: lax

@@ -1,0 +1,46 @@
+{
+  "realm": "fiscal-audit",
+  "enabled": true,
+  "displayName": "Fiscal Audit",
+  "loginTheme": "fiscal-audit",
+  "internationalizationEnabled": true,
+  "supportedLocales": [
+    "pt-BR"
+  ],
+  "defaultLocale": "pt-BR",
+  "registrationAllowed": false,
+  "rememberMe": false,
+  "bruteForceProtected": true,
+  "users": [
+    {
+      "id": "5db0ef08-597a-4063-9a58-1c4dc44b023c",
+      "username": "administrador-fiscal",
+      "firstName": "Administrador",
+      "lastName": "Fiscal",
+      "enabled": true,
+      "requiredActions": [
+        "UPDATE_PASSWORD"
+      ]
+    }
+  ],
+  "loginWithEmailAllowed": true,
+  "clients": [
+    {
+      "clientId": "fiscal-audit-bff",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "${FA_OIDC_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1:5174/login/oauth2/code/keycloak"
+      ],
+      "attributes": {
+        "post.logout.redirect.uris": "http://127.0.0.1:5174/acesso",
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ]
+}

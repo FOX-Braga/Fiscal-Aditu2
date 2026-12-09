@@ -6,6 +6,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?Configure a senha local do PostgreSQL no .env}
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:55432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d \"$$POSTGRES_DB\""]
       interval: 5s
@@ -38,7 +40,23 @@ services:
       - ./infra/openbao/local.hcl:/openbao/config/fiscal-audit.hcl:ro
       - openbao-data:/openbao/file
 
+  keycloak:
+    profiles: [identity]
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}
+      FA_OIDC_CLIENT_SECRET: ${FA_OIDC_CLIENT_SECRET:-}
+    ports:
+      - "127.0.0.1:8180:8080"
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+      - ./infra/keycloak/fiscal-audit-realm.json:/opt/keycloak/data/import/fiscal-audit-realm.json:ro
+      - ./infra/keycloak/themes/fiscal-audit:/opt/keycloak/themes/fiscal-audit:ro
+
 volumes:
   postgres-data:
   rabbitmq-data:
   openbao-data:
+  keycloak-data:

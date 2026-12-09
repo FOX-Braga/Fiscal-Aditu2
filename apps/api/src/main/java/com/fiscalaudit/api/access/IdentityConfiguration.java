@@ -1,0 +1,67 @@
+package com.fiscalaudit.api.access;
+
+import java.net.URI;
+import java.util.UUID;
+
+import org.flywaydb.core.Flyway;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestCustomizers;
+import org.springframework.security.oauth2.client.oidc.web.logout.OidcClientInitiatedLogoutSuccessHandler;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+
+@Profile("identity")
+@Configuration(proxyBeanMethods = false)
+class IdentityConfiguration {
+    @Bean
+    AccessStore accessStore(@Value("${FA_ACCESS_DB_URL}") String url,
+                            @Value("${FA_ACCESS_DB_USER}") String username,
+                            @Value("${FA_ACCESS_DB_PASSWORD}") String password,
+                            @Value("${FA_ACCESS_ADMIN_SUBJECT}") UUID administrator) {
+        var dataSource = new DriverManagerDataSource(url, username, password);
+        Flyway.configure().dataSource(dataSource).locations("classpath:db/access")
+                .table("flyway_access_history").load().migrate();
+        return new AccessStore(JdbcClient.create(dataSource), administrator);
+    }
+
+    @Bean
+    SecurityFilterChain identitySecurity(HttpSecurity http, ClientRegistrationRepository registrations,
+                                        @Value("${FA_ACCESS_ORIGIN}") URI origin,
+                                        @Value("${FA_SESSION_SECURE:true}") boolean secure) throws Exception {
+        boolean local = "http".equals(origin.getScheme()) && "127.0.0.1".equals(origin.getHost());
+        if ((!local && !"https".equals(origin.getScheme())) || (!secure && !local)
+                || origin.getHost() == null || origin.getUserInfo() != null
+                || !origin.getPath().isEmpty() || origin.getQuery() != null || origin.getFragment() != null) {
+            throw new IllegalArgumentException("FA_ACCESS_ORIGIN deve ser uma origem HTTPS ou loopback local.");
+        }
+        var logoutHandler = new OidcClientInitiatedLogoutSuccessHandler(registrations);
+        logoutHandler.setPostLogoutRedirectUri(origin + "/acesso");
+        var authorization = new DefaultOAuth2AuthorizationRequestResolver(registrations, "/oauth2/authorization");
+        authorization.setAuthorizationRequestCustomizer(OAuth2AuthorizationRequestCustomizers.withPkce());
+        return http
+                .authorizeHttpRequests(auth -> auth
+                        .requestMatchers("/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness",
+                                "/oauth2/authorization/keycloak", "/login/oauth2/code/keycloak").permitAll()
+                        .requestMatchers("/api/v1/access/**").authenticated()
+                        .anyRequest().denyAll())
+                .oauth2Login(login -> login.authorizationEndpoint(endpoint -> endpoint.authorizationRequestResolver(authorization))
+                        .defaultSuccessUrl(origin + "/acesso", true)
+                        .failureUrl(origin + "/acesso?login=erro"))
+                .exceptionHandling(errors -> errors.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+                .logout(logout -> logout.logoutUrl("/api/v1/access/logout").logoutSuccessHandler(logoutHandler))
+                .httpBasic(AbstractHttpConfigurer::disable)
+                .formLogin(AbstractHttpConfigurer::disable)
+                .requestCache(AbstractHttpConfigurer::disable)
+                .build();
+    }
+}
