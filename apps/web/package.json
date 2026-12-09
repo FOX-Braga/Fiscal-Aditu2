@@ -3,14 +3,16 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Frontend do Fiscal Audit (React + TypeScript strict). Nesta versão opera apenas em modo demonstração, com dados fictícios.",
+  "description": "Frontend autenticado do Fiscal Audit (React + TypeScript strict).",
   "engines": {
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "vite",
+    "dev": "npm run dev:identity",
+    "dev:demo": "vite",
     "dev:identity": "vite --mode identity --bypass-lock",
-    "build": "tsc -b && vite build",
+    "build": "npm run build:identity",
+    "build:demo": "tsc -b && vite build",
     "build:identity": "tsc -b && vite build --mode identity",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",

@@ -1,7 +1,7 @@
 # Fiscal Audit — Frontend (`apps/web`)
 
-Interface web do Fiscal Audit. Os dados das telas de auditoria são fictícios e gerados no navegador.
-Em desenvolvimento local, a tela Integrações oferece uma verificação real da conexão com a API direta do SIEG.
+Interface web do Fiscal Audit. O modo padrão usa login e empresas reais pela API de acesso.
+O [guia de acesso](../../docs/ACCESS.md) descreve como iniciar a API e o Keycloak locais.
 
 ## Como rodar
 
@@ -11,18 +11,19 @@ terminal novo do PowerShell já carrega a versão certa).
 ```powershell
 cd apps/web
 npm ci          # instala exatamente as versões do package-lock.json
-npm run dev     # abre em http://127.0.0.1:5173
+npm run dev     # abre em http://127.0.0.1:5174
 ```
 
 O servidor de desenvolvimento escuta só em `127.0.0.1`: nada fica exposto na rede.
 
 | Comando | O que faz |
 |---|---|
-| `npm run dev` | Servidor de desenvolvimento com recarga automática |
+| `npm run dev` | Servidor de desenvolvimento autenticado, com recarga automática |
+| `npm run dev:demo` | Servidor de demonstração em `http://127.0.0.1:5173` |
 | `npm run test` | Testes (Vitest + Testing Library) |
 | `npm run typecheck` | TypeScript em modo strict |
 | `npm run lint` | ESLint |
-| `npm run build` | Build de produção em `dist/` |
+| `npm run build` | Build de produção autenticado em `dist/` |
 | `npm run verify` | Os quatro acima, em sequência; é o que a CI deve rodar |
 
 ## Roteiro de teste manual
@@ -44,7 +45,7 @@ Com o servidor de desenvolvimento anterior parado, rode no PowerShell a partir d
 ```powershell
 $baoCredential = Read-Host 'Token de leitura do OpenBao' -AsSecureString
 $env:FISCAL_AUDIT_LOCAL_BAO_TOKEN = [System.Net.NetworkCredential]::new('', $baoCredential).Password
-try { npm run dev } finally { Remove-Item Env:FISCAL_AUDIT_LOCAL_BAO_TOKEN -ErrorAction SilentlyContinue }
+try { npm run dev:demo } finally { Remove-Item Env:FISCAL_AUDIT_LOCAL_BAO_TOKEN -ErrorAction SilentlyContinue }
 ```
 
 Abra **Integrações → API direta do SIEG → Testar conexão**. O token de leitura fica no processo local e a chave SIEG permanece no cofre. A consulta precisa de acesso HTTPS a `api.sieg.com`.
@@ -106,7 +107,7 @@ Cor nunca é o único portador de significado: todo estado tem texto. Ícones de
 produto (grade de 20 px, traço 1,5). Único movimento automático: a faixa de conciliação ao
 carregar; `prefers-reduced-motion` é respeitado.
 
-## Limitações conhecidas
+## Limitações do modo de demonstração
 
 - Sem login: o usuário "Ana Ribeiro (demonstração)", supervisora, é fixo. Keycloak/OIDC entra na Fase 03.
 - Sem adaptador HTTP: o backend ainda não expõe `/api/v1`.

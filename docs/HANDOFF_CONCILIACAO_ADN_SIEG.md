@@ -57,6 +57,44 @@ Execução em 09/12/2026 para uma empresa piloto (com procuração), mês 10/202
 
 **Pendente:** rodar de novo a conciliação real. O responsável precisa digitar o token do OpenBao no terminal. O formato real da resposta de `baixar-xmls` ainda não foi visto, porque a documentação só diz "ZIP em base64". O `decodeXmls` aceita XML, ZIP, string base64, lista e objeto com `Xmls`/`Data`/`Xml`/`Arquivo`. Se vier em outro formato, o erro descreve só os nomes dos campos: ajuste o decodificador a partir disso.
 
+## 4.1 Atualização de 09/12/2026, à tarde
+
+**SIEG.**
+- O login (`create-jwt`) funciona com HTTP/1.1.
+- As respostas vêm num envelope `{IsSuccess, IsFailure, Code, StatusCode, ErrorMessage, Data}`.
+  - O `SiegClient.unwrap` lê o envelope: em caso de sucesso usa `Data`; em caso de falha, lança uma exceção com `ErrorMessage`; quando `StatusCode` é 404, trata como lista vazia.
+  - Strings que começam com `<` são lidas como XML puro.
+- A 3ª execução real ainda saiu INCONCLUSIVA. O motivo exato está em `sieg.motivoIncompleto`, no relatório JSON gerado em `%USERPROFILE%\FiscalAudit\execucoes`. Investigar antes de qualquer outra coisa.
+
+**OpenBao sem digitar token.**
+- `OpenBaoTokens` (API): faz login sozinho via AppRole, guarda o token de 1 h em memória, renova antes de expirar e repete uma vez após 403.
+  - A credencial vem de `FA_BAO_ROLE_ID`/`FA_BAO_SECRET_ID` ou do arquivo `FA_BAO_APPROLE_FILE` (padrão: `%USERPROFILE%\FiscalAudit\openbao-approle.json`).
+- `CompanyCertificates` e `CompanyAudits` usam esse token.
+  - O worker recebe só o token de curta duração, nunca `role_id`/`secret_id`.
+- `scripts/powershell/Initialize-OpenBaoAppRole.ps1` é executado uma única vez com o token administrativo e faz o seguinte:
+  - habilita o AppRole;
+  - cria a política `fiscal-audit-app`, que permite ler `kv/data/SIEG` e criar ou ler `kv/data/fiscal-audit/certificates/*`;
+  - cria o papel e grava a credencial, com ACL restrita ao usuário atual.
+- `Start-AccessApi.ps1` não pede mais nenhum token.
+
+**Certificado A1 dentro da aplicação.** O certificado é enviado pelo painel em Empresas → Certificado (implementação do Codex). Fica guardado no OpenBao e o worker o lê por `ADN_CERT_SECRET_REF`; o thumbprint do Windows virou opcional.
+
+**Pendente.**
+- *Auto-unseal.* Depois que o container do OpenBao reinicia, o cofre volta selado e ainda exige as chaves de desbloqueio. Avaliar o seal estático do OpenBao ou um KMS na VPS.
+- *Segredos expostos.* O token raiz e as chaves de desbloqueio foram colados em chat. Gerar novas chaves (rekey) e revogar o token raiz depois de criar o AppRole.
+
+## 4.2 Painel real de auditoria e certificados do escritório (09/12/2026)
+
+- **Certificados do escritório.** Há duas vagas, PJ (e-CNPJ) e PF (e-CPF), cadastradas uma única vez pelo administrador em Início → Usuários e CNPJs → Certificados do escritório.
+  - API: `GET /api/v1/access/admin/certificates` e `PUT /api/v1/access/admin/certificates/{pj|pf}`.
+  - Os certificados ficam no cofre em `kv/fiscal-audit/certificates/escritorio-pj` e `escritorio-pf`.
+  - Na auditoria, o worker recebe `ADN_CERT_SECRET_REFS` com os certificados na ordem de tentativa: primeiro o da empresa (legado), depois PJ, depois PF.
+  - Se o ADN recusar logo na primeira página, sem nenhum documento lido, o worker tenta o próximo. O certificado que funcionou fica registrado em `ambienteNacional.certificadoUsado`.
+- **Histórico.** Cada execução fica em `%USERPROFILE%\FiscalAudit\execucoes\<empresa>\<execução>\`, com três arquivos: `execucao.json`, o relatório e o `worker.log`.
+  - API: `GET /companies/{id}/audits` lista as execuções e `GET /companies/{id}/audits/{run}` devolve o detalhe.
+- **Tabela nota a nota.** O relatório traz `notas` (`AuditNotes`) com as situações CONFERE, FALTA_NO_SIEG, DIVERGENTE, SO_NO_SIEG e CANCELADA_FORA_DO_SIEG.
+- **Painel.** Novas telas: Auditorias (última execução de cada empresa); página da empresa com histórico; detalhe da execução com filtros (pendências, faltam no SIEG, divergentes, só no SIEG, conferem). Quando a execução falha, o painel mostra o motivo.
+
 ## 5. Fatos de contrato confirmados (não reinventar)
 
 **ADN** (`https://adn.nfse.gov.br/contribuintes`):
@@ -97,3 +135,14 @@ Execução em 09/12/2026 para uma empresa piloto (com procuração), mês 10/202
 4. Persistência: hoje nada vai para o PostgreSQL. Modelar inventários e snapshots, divergências e execuções (Fase 05/06) e trocar o JSON por registros com trilha de auditoria.
 5. Agendamento: transformar o `reconcile-once` em job Quartz/RabbitMQ por empresa (Fase 10). Para não ler toda a fila a cada vez, guardar o cursor de NSU por empresa e avançá-lo só depois de persistir.
 6. Recuperação (fase futura, só com autorização): para `AUSENTE_NO_DESTINO`, buscar o XML original no ADN (ele já está na fila) e preparar o envio ao SIEG com a escrita desligada (Fase 07/08).
+
+## 4.3 Espelhos municipais, totais, PDF e painel (09/12/2026)
+
+- **Espelhos municipais no SIEG.** Para NFS-e emitidas no sistema nacional, o SIEG também guarda a cópia da prefeitura no layout ABRASF (`ConsultarNfseResposta`, numeração municipal própria, sem chave nacional, com "Nota emitida pelo sistema Nota Nacional" em `OutrasInformacoes`). `AbrasfNfseParser` (fiscal-documents) lê esse layout com o mesmo `SecureXml` (sem DTD/XXE). `SiegInventoryReader` separa essas cópias em `SiegInventory.municipais`; elas não deixam mais a auditoria inconclusiva. `MonthlyReconciliation.pairMunicipal` liga cada cópia à nota nacional por prestador, data, valor do serviço e tomador. É uma correspondência provável, que só serve para explicar a cópia: nunca vale como presença da nota nacional no SIEG, que continua sendo decidida pela chave. Uma cópia municipal sem par gera um aviso e aparece como "Só no SIEG".
+- **Totais.** O relatório do worker tem `totais` (`AuditTotals`, BigDecimal → texto). Para o Ambiente Nacional e o SIEG: quantidade, valor do serviço, valor líquido, canceladas e serviço sem canceladas. Para os espelhos municipais: quantidade e valor. `CompanyAudits.Summary` ganhou `adnValue`/`siegValue`. As execuções anteriores não têm esses campos, e o painel avisa isso.
+- **PDF.** A API do ADN para contribuintes não tem operação de PDF/DANFSe: a especificação oficial lista só `/DFe/{NSU}`, `/DFe/PrimeiroNSU/{data}` e `/NFSe/{ChaveAcesso}/Eventos`. Por isso o PDF é um relatório do próprio Fiscal Audit (`AuditReportPdf`, PDFBox 3.0.8), e não DANFSe: `GET /api/v1/access/companies/{id}/audits/{run}/relatorio.pdf`, com o mesmo controle de acesso por empresa.
+- **Certificado do escritório.** O `.cer` renovado é aceito em DER, PEM, PKCS#7 (.p7b) ou Base64 sem cabeçalho. A ligação com a chave é provada pela chave pública ou, quando o .pfx não traz o certificado, por uma assinatura de teste. O titular é conferido pelo CPF/CNPJ do CN. As recusas são registradas no log `fiscal-audit.certificados` (só o motivo) e aparecem dentro do formulário PJ/PF, sem apagar os campos.
+- **Painel.** O código novo está em `apps/web/src/pages/access/` (`shared.ts`, `charts.tsx`, `fiscal.tsx`):
+  - Painel e Auditorias: gráfico em anel (Conferem / Para auditar / Faltam no SIEG / Canceladas) e tabela por empresa.
+  - Detalhe da auditoria: gráfico clicável que filtra as notas, totais com a diferença, busca, rodapé com a soma do filtro e botão do PDF.
+  - Divergências, Histórico, Recuperações (somente leitura, sem botões sem efeito) e Integrações (certificados e última leitura).

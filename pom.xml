@@ -39,6 +39,7 @@
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
         <archunit.version>1.5.1</archunit.version>
+        <pdfbox.version>3.0.8</pdfbox.version>
         <jacoco-maven-plugin.version>0.8.16</jacoco-maven-plugin.version>
         <!-- Última estável 3.x (a 4.0.0 ainda é milestone). Fixada por exigência do enforcer. -->
         <maven-site-plugin.version>3.22.0</maven-site-plugin.version>

@@ -92,10 +92,13 @@ public final class SiegClient {
             return 0;
         }
         requireOk(response, "contar-xmls");
-        JsonNode root = json(response.body(), "contar-xmls");
+        JsonNode root = unwrap(json(response.body(), "contar-xmls"), "contar-xmls");
+        if (root == null) {
+            return 0;
+        }
         JsonNode nfse = root.get("NFSe");
         if (nfse == null || !nfse.canConvertToInt()) {
-            throw new SiegException("contar-xmls sem o campo NFSe. Campos recebidos: " + fieldNames(root), 200);
+            throw new SiegException("contar-xmls sem o campo NFSe. Estrutura recebida: " + describe(root), 200);
         }
         return nfse.asInt();
     }
@@ -110,6 +113,9 @@ public final class SiegClient {
         body.put("Take", take);
         body.put("Skip", skip);
         body.putAll(periodo(emitente, inicio, fim));
+        // Para NFS-e o SIEG recusa hora no filtro: "Certifique-se de apenas passar dia/mês/ano em NFSe" (09/12/2026).
+        body.put("DataEmissaoInicio", inicio.toString());
+        body.put("DataEmissaoFim", fim.toString());
         body.put("BaixarEventos", false);
         HttpResponse<byte[]> response = post("baixar-xmls", body);
         if (response.statusCode() == 404) {
@@ -248,8 +254,11 @@ public final class SiegClient {
             return payloads.unzip(body);
         }
         if (text.startsWith("{") || text.startsWith("[") || text.startsWith("\"")) {
-            JsonNode root = json(body, "baixar-xmls");
+            JsonNode root = unwrap(json(body, "baixar-xmls"), "baixar-xmls");
             List<byte[]> xmls = new ArrayList<>();
+            if (root == null) {
+                return xmls;
+            }
             collect(root, xmls, "raiz");
             return xmls;
         }
@@ -258,7 +267,12 @@ public final class SiegClient {
 
     private void collect(JsonNode node, List<byte[]> out, String path) {
         if (node.isString()) {
-            out.addAll(fromBase64(node.asString()));
+            String value = node.asString().strip();
+            if (value.startsWith("<")) {
+                out.addAll(payloads.open(value.getBytes(StandardCharsets.UTF_8)));
+            } else if (!value.isEmpty()) {
+                out.addAll(fromBase64(value));
+            }
         } else if (node.isArray()) {
             for (JsonNode item : node) {
                 collect(item, out, path + "[]");
@@ -285,7 +299,8 @@ public final class SiegClient {
         try {
             return payloads.open(CompressedPayloads.base64(text));
         } catch (InvalidFiscalXmlException e) {
-            throw new SiegException("Conteúdo do SIEG não é base64 de ZIP, GZip ou XML: " + e.getMessage(), e);
+            throw new SiegException("Conteúdo do SIEG não é base64 de ZIP, GZip ou XML (" + text.length()
+                    + " caracteres, começa com '" + (text.isEmpty() ? "" : text.substring(0, 1)) + "'): " + e.getMessage(), e);
         }
     }
 
@@ -295,6 +310,43 @@ public final class SiegClient {
         } catch (JacksonException e) {
             throw new SiegException(route + " respondeu conteúdo que não é JSON.", e);
         }
+    }
+
+    /**
+     * O SIEG envelopa respostas em {IsSuccess, IsFailure, Code, StatusCode, ErrorMessage, Data} (observado em
+     * 09/12/2026). Falha no envelope vira exceção; sucesso devolve {@code Data}.
+     */
+    static JsonNode unwrap(JsonNode root, String route) {
+        if (root == null || !root.isObject() || !(root.has("IsSuccess") || root.has("IsFailure"))) {
+            return root;
+        }
+        boolean failure = root.path("IsFailure").asBoolean(false) || !root.path("IsSuccess").asBoolean(true);
+        if (failure) {
+            int status = root.path("StatusCode").asInt(200);
+            String message = root.path("ErrorMessage").isNull() ? "" : abbreviate(root.path("ErrorMessage").asString(""));
+            if (status == 404) {
+                return null;
+            }
+            throw new SiegException(route + " recusou a consulta (Code " + root.path("Code").asString("")
+                    + ", StatusCode " + status + "): " + message, status);
+        }
+        return root.get("Data");
+    }
+
+    /** Estrutura (campos e tipos) sem os valores. */
+    private static String describe(JsonNode node) {
+        if (node == null) {
+            return "vazio";
+        }
+        if (!node.isObject()) {
+            return node.getNodeType().toString();
+        }
+        List<String> parts = new ArrayList<>();
+        for (Iterator<String> it = node.propertyNames().iterator(); it.hasNext(); ) {
+            String name = it.next();
+            parts.add(name + ":" + node.get(name).getNodeType());
+        }
+        return parts.toString();
     }
 
     private static String fieldNames(JsonNode node) {

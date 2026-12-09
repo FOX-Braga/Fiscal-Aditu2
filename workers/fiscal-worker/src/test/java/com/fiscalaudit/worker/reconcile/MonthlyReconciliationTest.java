@@ -114,6 +114,26 @@ class MonthlyReconciliationTest {
     }
 
     @Test
+    void tabelaNotaANotaClassificaCadaNota() {
+        String c4 = String.format("%050d", 4);
+        var outcome = new MonthlyReconciliation(
+                (c, m, z) -> adn(List.of(nota(1, "10.00"), nota(2, "20.00"), nota(3, "30.00"), nota(4, "40.00")), Set.of(c4)),
+                siegSource(sieg(List.of(nota(1, "10.00"), nota(3, "31.00"), nota(5, "50.00"))), Map.of()),
+                new NfseNacionalParser(), 20).run(EMPRESA, OUTUBRO, SP);
+
+        var rows = AuditNotes.rows(outcome, SP);
+
+        assertThat(rows).extracting(AuditNotes.Row::numero, AuditNotes.Row::situacao).containsExactly(
+                org.assertj.core.groups.Tuple.tuple("1", AuditNotes.CONFERE),
+                org.assertj.core.groups.Tuple.tuple("2", AuditNotes.FALTA_NO_SIEG),
+                org.assertj.core.groups.Tuple.tuple("3", AuditNotes.DIVERGENTE),
+                org.assertj.core.groups.Tuple.tuple("4", AuditNotes.CANCELADA_FORA_DO_SIEG),
+                org.assertj.core.groups.Tuple.tuple("5", AuditNotes.SO_NO_SIEG));
+        assertThat(rows.get(2).detalhes()).containsExactly("valorServico: Ambiente Nacional 30.00, SIEG 31.00");
+        assertThat(rows.get(1).confirmacaoPorChave()).isEqualTo("AUSENTE_CONFIRMADA");
+    }
+
+    @Test
     void fonteIncompletaTornaResultadoInconclusivo() {
         var outcome = new MonthlyReconciliation(
                 (c, m, z) -> new AdnInventory(false, "ADN respondeu HTTP 400 REJEICAO no NSU 0 sem código de erro",

@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useState, type ComponentType, type SVGProps } from 'react';
+import { useState, type ComponentType, type ReactNode, type SVGProps } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import { useApiBundle } from '../api/context';
 import { useSession } from '../api/queries';
@@ -97,8 +97,7 @@ function DemoBanner() {
   );
 }
 
-function Sidebar() {
-  const session = useSession();
+function Sidebar({ userName, role, officeName, logout }: { userName?: string | undefined; role?: string | undefined; officeName?: string | undefined; logout?: ReactNode }) {
   return (
     <aside className="flex w-60 shrink-0 flex-col bg-nav text-nav-text max-lg:w-full max-lg:flex-row max-lg:items-center max-lg:overflow-x-auto">
       <div className="flex items-center gap-2.5 px-5 pb-6 pt-5 max-lg:p-3">
@@ -109,7 +108,7 @@ function Sidebar() {
         </svg>
         <div className="leading-tight max-lg:hidden">
           <p className="font-semibold text-white">Fiscal Audit</p>
-          <p className="text-xs">{session.data?.officeName ?? ' '}</p>
+          <p className="text-xs">{officeName}</p>
         </div>
       </div>
 
@@ -141,14 +140,20 @@ function Sidebar() {
       </nav>
 
       <div className="border-t border-white/10 px-5 py-4 text-xs max-lg:hidden">
-        <p className="text-sm text-white">{session.data?.userName ?? ' '}</p>
-        <p>{session.data ? roleName[session.data.role] : ' '}</p>
+        <p className="text-sm text-white">{userName}</p>
+        <p>{role}</p>
       </div>
+      {logout && <div className="px-5 pb-4 max-lg:px-2 max-lg:pb-0">{logout}</div>}
     </aside>
   );
 }
 
-export function AppShell() {
+function DemoSidebar() {
+  const { data } = useSession();
+  return <Sidebar userName={data?.userName} role={data && roleName[data.role]} officeName={data?.officeName} />;
+}
+
+export function AppShell({ identity }: { identity?: { userName: string; administrator: boolean; logout: ReactNode } } = {}) {
   const location = useLocation();
   return (
     <div className="flex min-h-screen max-lg:flex-col">
@@ -158,9 +163,9 @@ export function AppShell() {
       >
         Pular para o conteúdo
       </a>
-      <Sidebar />
+      {identity ? <Sidebar userName={identity.userName} role={identity.administrator ? 'Administrador' : 'Operador fiscal'} logout={identity.logout} /> : <DemoSidebar />}
       <div className="flex min-w-0 flex-1 flex-col">
-        <DemoBanner />
+        {!identity && <DemoBanner />}
         <main id="conteudo" key={location.pathname} className="mx-auto w-full max-w-6xl flex-1 px-6 py-7 lg:px-10">
           <Outlet />
         </main>

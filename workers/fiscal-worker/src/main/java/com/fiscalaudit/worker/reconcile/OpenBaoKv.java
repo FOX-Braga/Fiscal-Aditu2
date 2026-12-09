@@ -28,6 +28,14 @@ final class OpenBaoKv {
      * @param reference {@code montagem/caminho}, por exemplo {@code kv/SIEG}
      */
     String read(String token, String reference, String field) {
+        JsonNode value = readData(token, reference).get(field);
+        if (value == null || !value.isString() || value.asString().isBlank()) {
+            throw new IllegalStateException("Campo de segredo obrigatório ausente em " + reference + ".");
+        }
+        return value.asString().trim();
+    }
+
+    JsonNode readData(String token, String reference) {
         int slash = reference.indexOf('/');
         if (slash <= 0 || slash == reference.length() - 1) {
             throw new IllegalArgumentException("Referência de segredo deve ter o formato montagem/caminho.");
@@ -52,11 +60,7 @@ final class OpenBaoKv {
                     + response.statusCode() + ").");
         }
         try {
-            JsonNode value = JSON.readTree(response.body()).path("data").path("data").get(field);
-            if (value == null || value.asString().isBlank()) {
-                throw new IllegalStateException("O campo " + field + " não existe em " + reference + ".");
-            }
-            return value.asString().trim();
+            return JSON.readTree(response.body()).required("data").required("data");
         } catch (JacksonException e) {
             throw new IllegalStateException("Resposta do OpenBao ilegível.", e);
         }

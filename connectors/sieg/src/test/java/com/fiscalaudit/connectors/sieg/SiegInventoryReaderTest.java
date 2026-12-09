@@ -133,8 +133,8 @@ class SiegInventoryReaderTest {
         assertThat(inventory.foraDoEscopo()).hasSize(1);
         assertThat(requests).anySatisfy(r -> assertThat(r)
                 .contains("baixar-xmls").contains("\"TipoXml\":3").contains("\"Take\":50")
-                .contains("\"DataEmissaoInicio\":\"2026-10-01T00:00:00.000\"")
-                .contains("\"DataEmissaoFim\":\"2026-10-31T23:59:59.999\"")
+                .contains("\"DataEmissaoInicio\":\"2026-10-01\"")
+                .contains("\"DataEmissaoFim\":\"2026-10-31\"")
                 .contains("\"CnpjEmit\":\"11222333000181\"").contains("\"BaixarEventos\":false"));
         assertThat(requests).noneMatch(r -> r.contains("enviar") || r.contains("send"));
         assertThat(pauses).contains(Duration.ofSeconds(31));
@@ -264,6 +264,35 @@ class SiegInventoryReaderTest {
                 .isInstanceOf(SiegException.class);
         assertThatThrownBy(() -> client.decodeXmls("@@@".getBytes(StandardCharsets.UTF_8)))
                 .isInstanceOf(SiegException.class);
+    }
+
+    @Test
+    void envelopeDoSiegEhDesembrulhado() throws IOException {
+        String xml = new String(nfse(1, EMPRESA.value(), "2026-10-02T10:00:00-03:00"), StandardCharsets.UTF_8)
+                .replace("\"", "\\\"");
+        SiegClient client = start(exchange -> switch (route(exchange)) {
+            case "contar-xmls" -> new Response(200, "{\"IsSuccess\":true,\"IsFailure\":false,\"Code\":null,"
+                    + "\"StatusCode\":200,\"ErrorMessage\":null,\"Data\":{\"NFe\":0,\"NFSe\":1}}");
+            case "baixar-xml" -> new Response(200, "{\"IsSuccess\":true,\"IsFailure\":false,\"Data\":\"" + xml + "\"}");
+            default -> new Response(200, "{\"IsSuccess\":false,\"IsFailure\":true,\"Code\":\"X1\",\"StatusCode\":400,"
+                    + "\"ErrorMessage\":\"periodo invalido\",\"Data\":null}");
+        });
+        LocalDate d = LocalDate.of(2026, 10, 1);
+
+        assertThat(client.contarNfse(EMPRESA, d, d)).isEqualTo(1);
+        assertThat(client.baixarNfsePorChave(String.format("%050d", 1))).hasSize(1);
+        assertThatThrownBy(() -> client.baixarNfse(EMPRESA, d, d, 50, 0))
+                .isInstanceOf(SiegException.class).hasMessageContaining("periodo invalido").hasMessageContaining("X1");
+    }
+
+    @Test
+    void envelopeComFalha404EhVazio() throws IOException {
+        SiegClient client = start(exchange -> new Response(200,
+                "{\"IsSuccess\":false,\"IsFailure\":true,\"StatusCode\":404,\"ErrorMessage\":\"nada\",\"Data\":null}"));
+        LocalDate d = LocalDate.of(2026, 10, 1);
+
+        assertThat(client.contarNfse(EMPRESA, d, d)).isZero();
+        assertThat(client.baixarNfse(EMPRESA, d, d, 50, 0)).isEmpty();
     }
 
     @Test

@@ -10,13 +10,16 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.net.URI;
+import java.time.YearMonth;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +30,10 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpMethod;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
@@ -83,8 +90,17 @@ class IdentitySecurityTest {
     @Autowired
     private MockMvc mvc;
 
+    @Autowired
+    private PasswordEncoder passwords;
+
     @MockitoBean
     private AccessStore store;
+
+    @MockitoBean
+    private CompanyAudits audits;
+
+    @MockitoBean
+    private CompanyCertificates certificates;
 
     @BeforeEach
     void cadastro() {
@@ -104,6 +120,25 @@ class IdentitySecurityTest {
     void semSessaoAApiRespondeNaoAutenticadoEmVezDeRedirecionar() throws Exception {
         mvc.perform(get("/api/v1/access/session")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/v1/access/companies")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void loginLocalAbreSessaoDeOperadorComCsrf() throws Exception {
+        String password = "senha-sintetica-de-teste";
+        when(store.credential("operador")).thenReturn(Optional.of(
+                new AccessStore.Credential(OPERATOR, "operador", passwords.encode(password))));
+        mvc.perform(get("/api/v1/access/login")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.csrfToken").isNotEmpty());
+        mvc.perform(post("/api/v1/access/login").param("username", "operador").param("password", password))
+                .andExpect(status().isForbidden());
+        var login = mvc.perform(post("/api/v1/access/login").with(csrf())
+                        .param("username", "Operador").param("password", password))
+                .andExpect(status().is3xxRedirection()).andReturn();
+        assertThat(login.getResponse().getRedirectedUrl()).isEqualTo("http://127.0.0.1:5174/");
+        mvc.perform(get("/api/v1/access/session").session((MockHttpSession) login.getRequest().getSession(false)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(OPERATOR.toString()))
+                .andExpect(jsonPath("$.userName").value("operador"))
+                .andExpect(jsonPath("$.administrator").value(false));
     }
 
     @Test
@@ -153,6 +188,34 @@ class IdentitySecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].cnpj").value("11222333000181"));
+    }
+
+    @Test
+    void auditoriaExigeVinculoComEmpresaETokenCsrf() throws Exception {
+        String url = "/api/v1/access/companies/" + COMPANY_A.id() + "/audit";
+        String body = "{\"month\":\"2025-10\"}";
+        mvc.perform(post(url).with(as(OPERATOR)).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/access/companies/" + UUID.randomUUID() + "/audit")
+                        .with(as(OPERATOR)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNotFound());
+        verify(audits, never()).start(any(), any());
+        when(audits.start(COMPANY_A, YearMonth.of(2025, 10)))
+                .thenReturn(new CompanyAudits.Run(UUID.randomUUID(), "2025-10", "EM_EXECUCAO", null, "2025-11-01T00:00:00Z", null, null));
+        mvc.perform(post(url).with(as(OPERATOR)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("EM_EXECUCAO"));
+    }
+
+    @Test
+    void somenteAdministradorComCsrfPodeCadastrarCertificado() throws Exception {
+        String url = "/api/v1/access/admin/certificates/pj";
+        mvc.perform(get("/api/v1/access/admin/certificates").with(as(OPERATOR))).andExpect(status().isForbidden());
+        var file = new MockMultipartFile("file", "fixture.pfx", "application/x-pkcs12", new byte[] { 1 });
+        mvc.perform(multipart(HttpMethod.PUT, url).file(file).param("password", "synthetic").with(as(OPERATOR)).with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(multipart(HttpMethod.PUT, url).file(file).param("password", "synthetic").with(as(ADMIN)))
+                .andExpect(status().isForbidden());
+        verify(certificates, never()).save(anyString(), any(), any());
     }
 
     @Test

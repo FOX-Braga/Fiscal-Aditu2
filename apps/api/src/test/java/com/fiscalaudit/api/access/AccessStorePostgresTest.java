@@ -5,12 +5,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.util.Optional;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.server.ResponseStatusException;
 
 @EnabledIfEnvironmentVariable(named = "FA_ACCESS_TEST_DB_URL", matches = ".+")
@@ -22,11 +24,12 @@ class AccessStorePostgresTest {
                 System.getenv("FA_ACCESS_TEST_DB_URL"),
                 System.getenv("FA_ACCESS_TEST_DB_USER"),
                 System.getenv("FA_ACCESS_TEST_DB_PASSWORD"),
-                administrator);
-        var controller = new AccessController(store);
+                administrator, Optional.empty());
+        var controller = new AccessController(store, mock(PasswordEncoder.class), mock(CompanyAudits.class),
+                mock(CompanyCertificates.class));
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
-        OidcUser admin = principal(administrator);
+        Authentication admin = principal(administrator);
         controller.addUser(admin, new AccessController.NewUser(first, "Operador A"));
         controller.addUser(admin, new AccessController.NewUser(second, "Operador B"));
         controller.addCompany(admin, new AccessController.NewCompany("11.222.333/0001-81", "Empresa A"));
@@ -59,9 +62,9 @@ class AccessStorePostgresTest {
         assertThat(controller.companies(principal(second))).extracting(AccessStore.Company::id).containsExactly(companyB);
     }
 
-    private static OidcUser principal(UUID subject) {
-        OidcUser user = mock(OidcUser.class);
-        when(user.getSubject()).thenReturn(subject.toString());
+    private static Authentication principal(UUID subject) {
+        Authentication user = mock(Authentication.class);
+        when(user.getName()).thenReturn(subject.toString());
         return user;
     }
 }

@@ -1,53 +1,46 @@
 import { QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router';
 import { z } from 'zod';
 import { createQueryClient } from '../App';
-import { Button, PageHeader, Panel } from '../components/ui';
+import { AppShell } from '../components/AppShell';
+import { Button, EmptyState, PageHeader, Panel, Section, cx } from '../components/ui';
 import { formatCnpj } from '../lib/cnpj';
+import { AuditDonut, RunValues, TotalsTable, type BreakdownKey } from './access/charts';
+import { DivergencesPage, HistoryPage, IntegrationsPage, PortfolioOverview, RecoveriesPage, situationsFor, useAssignedCompanies } from './access/fiscal';
+import {
+  AccessError, auditStateSchema, base, auditStatus, breakdownFromNotes, breakdownFromRun, company, dateLabel, dateTime, detailSchema,
+  fieldClass, money, monthLabel, noteSituation, officeCertificatesSchema, pdfHref, read, request, runSchema, sessionSchema, taxId,
+  type AuditRun, type NoteSituation, type Session,
+} from './access/shared';
 
-const base = '/api/v1/access';
-const company = z.object({ id: z.uuid(), name: z.string(), cnpj: z.string() });
-const sessionSchema = z.object({
-  id: z.uuid(), active: z.boolean(), administrator: z.boolean(),
-  csrfHeader: z.string(), csrfParameter: z.string(), csrfToken: z.string(),
-});
+const fiscalModules = [
+  { path: 'divergencias', title: 'Divergências', description: 'Notas pendentes da última auditoria de cada empresa: faltam no SIEG, valores divergentes e notas só no SIEG.', page: DivergencesPage },
+  { path: 'recuperacoes', title: 'Recuperações', description: 'Notas que faltam no SIEG e precisam ser importadas.', page: RecoveriesPage },
+  { path: 'integracoes', title: 'Integrações', description: 'Fontes consultadas, modo de operação e certificados.', page: IntegrationsPage },
+  { path: 'historico', title: 'Histórico', description: 'Todas as auditorias executadas na sua carteira.', page: HistoryPage },
+];
+const loginFormSchema = sessionSchema.pick({ csrfParameter: true, csrfToken: true });
 const directorySchema = z.object({
   users: z.array(z.object({ id: z.uuid(), name: z.string(), administrator: z.boolean() })),
   companies: z.array(company),
   grants: z.array(z.object({ userId: z.uuid(), companyId: z.uuid() })),
 });
-type Session = z.infer<typeof sessionSchema>;
 type Directory = z.infer<typeof directorySchema>;
 
-class AccessError extends Error {
-  constructor(readonly status: number) {
-    super(status === 403 ? 'Este usuário não tem acesso. Consulte o administrador.'
-      : status === 409 ? 'Já existe um cadastro com esse identificador ou a operação é protegida.'
-      : status === 400 ? 'Revise os dados informados.'
-      : status === 401 ? 'Sua sessão expirou. Entre novamente.'
-      : 'Não foi possível concluir a operação.');
-  }
-}
-
-async function request(path: string, init?: RequestInit) {
-  const response = await fetch(base + path, init);
-  if (!response.ok) throw new AccessError(response.status);
-  return response;
-}
-
-async function read<T>(path: string, schema: z.ZodType<T>) {
-  return schema.parse(await (await request(path)).json());
-}
-
-const fieldClass = 'w-full rounded-md border border-rule bg-surface px-3 py-2 text-sm';
 const nameField = { name: 'name', required: true, className: fieldClass };
 
-function CompanyList({ companies }: { companies: Directory['companies'] }) {
+function CompanyList({ companies, auditLinks = false }: {
+  companies: Directory['companies']; auditLinks?: boolean;
+}) {
   return companies.length ? (
     <ul className="divide-y divide-rule">
-      {companies.map((item) => <li className="px-4 py-3" key={item.id}>
-        <span className="font-medium text-ink">{item.name}</span>
-        <span className="ml-3 text-sm text-muted">{formatCnpj(item.cnpj)}</span>
+      {companies.map((item) => <li className="flex flex-wrap items-center justify-between gap-2 px-4 py-3" key={item.id}>
+        <div><span className="font-medium text-ink">{item.name}</span>
+          <span className="ml-3 text-sm text-muted">{formatCnpj(item.cnpj)}</span></div>
+        {auditLinks && <div className="flex flex-wrap items-center gap-3">
+          <Link to={`/empresas/${item.id}`} className="rounded-md border border-rule px-3 py-1.5 text-sm font-medium text-brand hover:bg-paper" aria-label={`Auditar ${item.name}`}>Auditar</Link>
+        </div>}
       </li>)}
     </ul>
   ) : <p className="p-4 text-sm text-muted">Nenhum CNPJ disponível.</p>;
@@ -66,7 +59,10 @@ function Administration({ session }: { session: Session }) {
         body: body ? JSON.stringify(body) : null,
       });
     },
-    onSuccess: () => client.invalidateQueries({ queryKey: ['access', 'directory'] }),
+    onSuccess: () => Promise.all([
+      client.invalidateQueries({ queryKey: ['access', 'directory'] }),
+      client.invalidateQueries({ queryKey: ['access', 'companies'] }),
+    ]),
   });
   if (directory.isPending) return <p role="status" className="mt-5">Carregando cadastros…</p>;
   if (directory.isError) return <p role="alert" className="mt-5">{directory.error.message}</p>;
@@ -85,11 +81,15 @@ function Administration({ session }: { session: Session }) {
             event.preventDefault();
             const form = event.currentTarget;
             const data = new FormData(form);
-            change.mutate({ path: '/admin/users', method: 'POST', body: { subject: data.get('subject'), name: data.get('name') } }, { onSuccess: () => form.reset() });
+            change.mutate({ path: '/admin/credentials', method: 'POST', body: {
+              username: data.get('username'), name: data.get('name'), password: data.get('password'),
+            } }, { onSuccess: () => form.reset() });
           }}>
-            <h2 className="font-semibold">Vincular usuário do Keycloak</h2>
-            <label className="block text-sm">ID do usuário no Keycloak<input name="subject" required pattern="[0-9a-fA-F\-]{36}" className={fieldClass} /></label>
+            <h2 className="font-semibold">Cadastrar login</h2>
+            <label className="block text-sm">Usuário<input name="username" required minLength={3} maxLength={64} pattern="[a-zA-Z0-9._\-]{3,64}" autoComplete="off" className={fieldClass} /></label>
             <label className="block text-sm">Nome de exibição<input {...nameField} maxLength={120} /></label>
+            <label className="block text-sm">Senha<input type="password" name="password" required minLength={12} maxLength={128} autoComplete="new-password" className={fieldClass} /></label>
+            <p className="text-xs text-muted">Use pelo menos 12 caracteres.</p>
             <Button type="submit" variant="primary" disabled={change.isPending}>Adicionar usuário</Button>
           </form>
         </Panel>
@@ -107,6 +107,7 @@ function Administration({ session }: { session: Session }) {
           </form>
         </Panel>
       </div>
+      <OfficeCertificates session={session} />
       <Panel className="p-4">
         <h2 className="font-semibold">Acesso por usuário</h2>
         <label className="mt-3 block max-w-md text-sm">Usuário
@@ -116,7 +117,7 @@ function Administration({ session }: { session: Session }) {
           }}>
             <option value="">Selecione um usuário</option>
             {directory.data.users.filter((item) => !item.administrator)
-              .map((item) => <option value={item.id} key={item.id}>{item.name} ({item.id})</option>)}
+              .map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
           </select>
         </label>
         {user ? (
@@ -147,37 +148,384 @@ function Administration({ session }: { session: Session }) {
 }
 
 function AssignedCompanies({ session }: { session: Session }) {
-  const companies = useQuery({ queryKey: ['access', 'companies', session.id], queryFn: () => read('/companies', z.array(company)) });
+  const companies = useAssignedCompanies(session);
   if (companies.isPending) return <p role="status" className="mt-5">Carregando CNPJs…</p>;
   if (companies.isError) return <p role="alert" className="mt-5">{companies.error.message}</p>;
-  return <Panel className="mt-5"><CompanyList companies={companies.data} /></Panel>;
+  return <Panel className="mt-5"><CompanyList companies={companies.data} auditLinks /></Panel>;
+}
+
+function CompanyAuditPage({ session }: { session: Session }) {
+  const { id } = useParams();
+  const companies = useAssignedCompanies(session);
+  const selected = companies.data?.find((item) => item.id === id);
+  if (companies.isPending) return <p role="status">Carregando empresa…</p>;
+  if (companies.isError) return <p role="alert">{companies.error.message}</p>;
+  if (!selected) return <PageHeader title="Empresa indisponível" />;
+  return <>
+    <Link to="/empresas" className="mb-3 inline-block text-sm text-brand hover:underline">Voltar a Empresas</Link>
+    <PageHeader title={selected.name} description={formatCnpj(selected.cnpj)} />
+    <AuditForm session={session} companyId={selected.id} />
+    <AuditHistory session={session} companyId={selected.id} />
+  </>;
+}
+
+const certificateSlots = [
+  { slot: 'pj', field: 'pj', title: 'Certificado do escritório — PJ (e-CNPJ)' },
+  { slot: 'pf', field: 'pf', title: 'Certificado do escritório — PF (e-CPF)' },
+] as const;
+
+/** Mensagem do servidor para a recusa do certificado; nunca contém a senha. */
+async function certificateError(response: Response): Promise<string> {
+  if (response.status === 400) {
+    const body = await response.json().catch(() => null) as { motivo?: string } | null;
+    return body?.motivo ?? 'Confira o arquivo e a senha do certificado.';
+  }
+  if (response.status === 413) return 'Arquivo grande demais. Um certificado A1 tem poucos KB; confira se escolheu o arquivo certo.';
+  if (response.status === 401) return 'Sua sessão expirou. Entre novamente e repita o envio.';
+  if (response.status === 403) return 'Somente administradores podem cadastrar certificados.';
+  if (response.status === 502 || response.status === 503) return 'O cofre de certificados (OpenBao) não respondeu. Confira se ele está aberto e tente de novo.';
+  return `O servidor recusou o envio (HTTP ${response.status}).`;
+}
+
+function OfficeCertificates({ session }: { session: Session }) {
+  const client = useQueryClient();
+  const queryKey = ['access', 'office-certificates', session.id];
+  const state = useQuery({ queryKey, queryFn: () => read('/admin/certificates', officeCertificatesSchema), retry: false });
+  const [now] = useState(() => Date.now());
+  const upload = useMutation({
+    mutationFn: async ({ slot, form }: { slot: string; form: HTMLFormElement }) => {
+      const file = form.querySelector<HTMLInputElement>('input[name="file"]')?.files?.[0];
+      const password = form.querySelector<HTMLInputElement>('input[name="password"]')?.value;
+      if (!file || !password) throw new Error('Escolha o arquivo .pfx e informe a senha.');
+      const data = new FormData();
+      data.append('file', file);
+      data.append('password', password);
+      const renewal = form.querySelector<HTMLInputElement>('input[name="renewal"]')?.files?.[0];
+      if (renewal) data.append('renewal', renewal);
+      let response: Response;
+      try {
+        response = await fetch(`/api/v1/access/admin/certificates/${slot}`, { method: 'PUT', body: data, headers: { [session.csrfHeader]: session.csrfToken } });
+      } catch {
+        throw new Error('Sem conexão com o servidor do Fiscal Audit. Confira se a API está em execução.');
+      }
+      if (!response.ok) throw new Error(await certificateError(response));
+      form.reset();
+    },
+    onSuccess: () => Promise.all([
+      client.invalidateQueries({ queryKey }),
+      client.invalidateQueries({ queryKey: ['access', 'audit'] }),
+    ]),
+  });
+  const failedSlot = upload.isError ? upload.variables.slot : null;
+  const savedSlot = upload.isSuccess ? upload.variables.slot : null;
+  return <Panel className="space-y-4 p-4">
+    <div>
+      <h2 className="font-semibold">Certificados do escritório</h2>
+      <p className="text-sm text-muted">Usados por procuração para consultar o Ambiente Nacional de todas as empresas. A auditoria tenta o PJ e, se a empresa não tiver procuração para ele, o PF.
+        Envie o arquivo A1 com a chave privada (.pfx ou .p12). O .cer sozinho não serve, porque não tem a chave; ele só completa um .pfx vencido cuja renovação manteve a mesma chave.</p>
+    </div>
+    {state.isPending && <p role="status">Consultando o cofre…</p>}
+    {state.isError && <p role="alert">Não foi possível consultar o cofre de certificados.</p>}
+    {state.data && !state.data.configured && <p role="alert">O servidor está sem acesso ao cofre (OpenBao). Rode scripts/powershell/Initialize-OpenBaoAppRole.ps1 e reinicie a API.</p>}
+    <div className="grid gap-4 md:grid-cols-2">
+      {certificateSlots.map(({ slot, field, title }) => {
+        const current = state.data?.[field];
+        const until = current ? new Date(current.expiresAt) : null;
+        const expired = until ? until.getTime() < now : false;
+        const busy = upload.isPending && upload.variables.slot === slot;
+        return <form key={slot} className="space-y-3 rounded-md border border-rule p-3" aria-busy={busy} onSubmit={(event) => {
+          event.preventDefault();
+          if (state.data?.configured) upload.mutate({ slot, form: event.currentTarget });
+        }}>
+          <h3 className="text-sm font-semibold">{title}</h3>
+          {current && until ? <div className="space-y-1 text-sm">
+            <p className="break-words">{current.subject}</p>
+            <p className={expired ? 'text-missing' : 'text-matched'}>{expired ? 'Vencido em ' : 'Válido até '}{until.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</p>
+          </div> : <p className="text-sm text-muted">Nenhum certificado cadastrado.</p>}
+          <label className="block text-sm">Arquivo (.pfx ou .p12)
+            <input type="file" name="file" accept=".pfx,.p12" required disabled={!state.data?.configured} className={fieldClass} />
+          </label>
+          <label className="block text-sm">Senha do certificado
+            <input type="password" name="password" autoComplete="new-password" required maxLength={256} disabled={!state.data?.configured} className={fieldClass} />
+          </label>
+          <label className="block text-sm">Certificado renovado (.cer), opcional
+            <input type="file" name="renewal" accept=".cer,.crt,.pem,.der,.p7b" disabled={!state.data?.configured} className={fieldClass} />
+            <span className="text-xs text-muted">Use quando o .pfx está vencido e a renovação manteve a mesma chave: a aplicação confere a chave e junta os dois. Aceita .cer, .crt, .pem e .p7b.</span>
+          </label>
+          <Button variant="primary" type="submit" disabled={!state.data?.configured || upload.isPending}>{busy ? 'Enviando…' : current ? 'Substituir' : 'Enviar certificado'}</Button>
+          <div aria-live="polite">
+            {failedSlot === slot && <p role="alert" className="rounded-md bg-missing-tint px-3 py-2 text-sm text-missing">{upload.error?.message}</p>}
+            {savedSlot === slot && <p role="status" className="text-sm text-matched">Certificado salvo no cofre.</p>}
+          </div>
+        </form>;
+      })}
+    </div>
+  </Panel>;
+}
+function RunSummary({ run, companyId }: { run: AuditRun; companyId: string }) {
+  const s = run.summary;
+  const breakdown = run.status === 'CONCLUIDA' || run.status === 'CONCLUIDA_COM_AVISOS' || run.status === 'INCONCLUSIVA' ? breakdownFromRun(run) : null;
+  const done = run.status !== 'EM_EXECUCAO';
+  return <div className="space-y-4 border-t border-rule pt-4 text-sm">
+    <p><strong>{auditStatus[run.status]}</strong> · competência {monthLabel(run.month)} · iniciada {dateTime(run.startedAt)}{run.finishedAt ? ` · concluída ${dateTime(run.finishedAt)}` : ''}</p>
+    {run.message && <p role={run.status === 'FALHOU' || run.status === 'INCONCLUSIVA' ? 'alert' : undefined} className="text-review">{run.message}</p>}
+    {breakdown && <AuditDonut breakdown={breakdown} provisional={run.status === 'INCONCLUSIVA'} />}
+    {s && <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {([['Ambiente Nacional', s.adn, ''], ['SIEG', s.sieg, ''], ['Conferem', Math.max(0, s.matched - s.divergent), 'text-matched'],
+        ['Faltam no SIEG', s.missing, s.missing ? 'text-missing' : ''], ['Valores divergentes', s.divergent, s.divergent ? 'text-review' : ''],
+        ['Só no SIEG', s.onlySieg, s.onlySieg ? 'text-review' : '']] as const).map(([label, value, tone]) =>
+        <div key={label} className="rounded-md border border-rule p-3"><dt className="text-muted">{label}</dt><dd className={cx('num text-xl font-semibold text-ink', tone)}>{value}</dd></div>)}
+    </dl>}
+    {s && <RunValues adnValue={s.adnValue} siegValue={s.siegValue} />}
+    {done && <div className="flex flex-wrap gap-4">
+      <Link to={`/empresas/${companyId}/auditorias/${run.id}`} className="font-medium text-brand hover:underline">Ver notas desta auditoria</Link>
+      <a href={pdfHref(companyId, run.id)} download className="font-medium text-brand hover:underline">Baixar relatório em PDF</a>
+    </div>}
+  </div>;
+}
+function AuditForm({ session, companyId }: { session: Session; companyId: string }) {
+  const path = `/companies/${companyId}/audit`;
+  const client = useQueryClient();
+  const queryKey = ['access', 'audit', session.id, companyId];
+  const audit = useQuery({ queryKey, queryFn: () => read(path, auditStateSchema),
+    refetchInterval: (query) => query.state.data?.run?.status === 'EM_EXECUCAO' ? 5000 : false,
+  });
+  const start = useMutation({
+    mutationFn: async (month: string) => {
+      await request(path, { method: 'POST', body: JSON.stringify({ month }),
+        headers: { [session.csrfHeader]: session.csrfToken, 'Content-Type': 'application/json' } });
+    },
+    onSettled: () => Promise.all([client.invalidateQueries({ queryKey }), client.invalidateQueries({ queryKey: ['access', 'history', companyId] })]),
+  });
+  const current = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(new Date());
+  const run = audit.data?.run;
+  return <Section title="Auditoria de NFS-e emitidas" description="Compara nota a nota as NFS-e emitidas no Ambiente Nacional com as do SIEG. Somente leitura: nada é enviado ou excluído.">
+    <Panel className="space-y-4 p-5">
+      <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+        event.preventDefault();
+        const month = new FormData(event.currentTarget).get('month');
+        if (typeof month === 'string') start.mutate(month);
+      }}>
+        <label className="block text-sm">Competência<input type="month" name="month" required max={current} defaultValue={current} className={fieldClass} /></label>
+        <Button type="submit" variant="primary" disabled={!audit.data?.available || start.isPending || run?.status === 'EM_EXECUCAO'}>Iniciar auditoria</Button>
+      </form>
+      {audit.isPending && <p role="status">Verificando disponibilidade…</p>}
+      {audit.isError && <p role="alert">{audit.error.message}</p>}
+      {audit.data && !audit.data.available && <p role="alert" className="text-sm">{audit.data.reason}</p>}
+      {start.isError && <p role="alert">{start.error instanceof AccessError && start.error.status === 409
+        ? 'Já existe uma auditoria em execução. Aguarde e tente novamente.' : start.error.message}</p>}
+      {run?.status === 'EM_EXECUCAO' && <p role="status" className="text-sm">Lendo o Ambiente Nacional e o SIEG. Isso leva alguns minutos; pode sair desta página.</p>}
+      {run && <RunSummary run={run} companyId={companyId} />}
+    </Panel>
+  </Section>;
+}
+
+function AuditHistory({ session, companyId }: { session: Session; companyId: string }) {
+  const history = useQuery({ queryKey: ['access', 'history', companyId, session.id],
+    queryFn: () => read(`/companies/${companyId}/audits`, z.array(runSchema)), refetchInterval: 10000 });
+  if (!history.data?.length) return null;
+  return <Section title="Histórico de auditorias">
+    <Panel>
+      <table className="w-full text-sm">
+        <thead><tr className="text-left text-muted"><th className="p-3">Competência</th><th className="p-3">Iniciada</th><th className="p-3">Situação</th><th className="p-3">Faltam no SIEG</th><th className="p-3"></th></tr></thead>
+        <tbody className="divide-y divide-rule">
+          {history.data.map((run) => <tr key={run.id}>
+            <td className="p-3">{monthLabel(run.month)}</td>
+            <td className="p-3">{dateTime(run.startedAt)}</td>
+            <td className="p-3">{auditStatus[run.status]}</td>
+            <td className="p-3">{run.summary?.missing ?? '—'}</td>
+            <td className="p-3">{run.status !== 'EM_EXECUCAO' && <Link className="text-brand hover:underline" to={`/empresas/${companyId}/auditorias/${run.id}`}>Abrir</Link>}</td>
+          </tr>)}
+        </tbody>
+      </table>
+    </Panel>
+  </Section>;
+}
+
+const situationTone: Record<NoteSituation, string> = {
+  CONFERE: 'text-matched', FALTA_NO_SIEG: 'text-missing font-semibold', CANCELADA_FORA_DO_SIEG: 'text-muted',
+  DIVERGENTE: 'text-review font-semibold', SO_NO_SIEG: 'text-review font-semibold',
+};
+type NoteFilter = 'PROBLEMAS' | 'TODAS' | NoteSituation;
+const filterSituations: NoteFilter[] = ['PROBLEMAS', 'FALTA_NO_SIEG', 'DIVERGENTE', 'SO_NO_SIEG', 'CONFERE', 'CANCELADA_FORA_DO_SIEG', 'TODAS'];
+
+function AuditDetailPage({ session }: { session: Session }) {
+  const { id, run } = useParams();
+  const [params] = useSearchParams();
+  const initial = params.get('filtro');
+  const [filter, setFilter] = useState<NoteFilter>(filterSituations.includes(initial as NoteFilter) ? initial as NoteFilter : 'PROBLEMAS');
+  const [search, setSearch] = useState('');
+  const detail = useQuery({ queryKey: ['access', 'audit-detail', session.id, id, run],
+    queryFn: () => read(`/companies/${id}/audits/${run}`, detailSchema) });
+  if (detail.isPending) return <p role="status">Carregando auditoria…</p>;
+  if (detail.isError) return <><p role="alert">{detail.error.message}</p><Button onClick={() => void detail.refetch()}>Tentar de novo</Button></>;
+  const d = detail.data;
+  const notes = d.notas ?? [];
+  const count = (s: NoteSituation) => notes.filter((n) => n.situacao === s).length;
+  const pending = count('FALTA_NO_SIEG') + count('DIVERGENTE') + count('SO_NO_SIEG');
+  const term = search.trim().toLowerCase();
+  const visible = notes.filter((n) => (filter === 'TODAS' ? true
+    : filter === 'PROBLEMAS' ? n.situacao !== 'CONFERE' && n.situacao !== 'CANCELADA_FORA_DO_SIEG' : n.situacao === filter)
+    && (!term || [n.numero, n.chave, n.tomador, ...n.detalhes].some((v) => v?.toLowerCase().includes(term))));
+  const label: Record<NoteFilter, string> = { PROBLEMAS: `Pendências (${pending})`, TODAS: `Todas (${notes.length})`,
+    FALTA_NO_SIEG: `Faltam no SIEG (${count('FALTA_NO_SIEG')})`, DIVERGENTE: `Divergentes (${count('DIVERGENTE')})`,
+    SO_NO_SIEG: `Só no SIEG (${count('SO_NO_SIEG')})`, CONFERE: `Conferem (${count('CONFERE')})`,
+    CANCELADA_FORA_DO_SIEG: `Canceladas (${count('CANCELADA_FORA_DO_SIEG')})` };
+  const breakdown = notes.length ? breakdownFromNotes(notes) : breakdownFromRun(d.execucao);
+  const selected: BreakdownKey | null = filter === 'FALTA_NO_SIEG' ? 'missing' : filter === 'CONFERE' ? 'ok'
+    : filter === 'CANCELADA_FORA_DO_SIEG' ? 'cancelled' : filter === 'PROBLEMAS' ? null : null;
+  const done = d.execucao.status !== 'EM_EXECUCAO';
+  return <>
+    <Link to={`/empresas/${id}`} className="mb-3 inline-block text-sm text-brand hover:underline">Voltar à empresa</Link>
+    <PageHeader title={`Auditoria ${monthLabel(d.execucao.month)}`}
+      description={`${auditStatus[d.execucao.status]} · iniciada ${dateTime(d.execucao.startedAt)} · concluída ${dateTime(d.execucao.finishedAt)}`}
+      aside={done && id && run ? <a href={pdfHref(id, run)} download className="inline-flex items-center rounded-md bg-brand px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-strong">Baixar relatório em PDF</a> : undefined} />
+    {d.execucao.status === 'INCONCLUSIVA' && <Panel className="mt-5 p-4"><p role="alert"><strong>Resultado provisório.</strong> Uma das fontes não foi lida por completo, então as diferenças abaixo podem não ser reais.</p>
+      <ul className="mt-2 list-disc pl-5 text-sm">{(d.resultado?.motivosInconclusiva ?? []).map((m) => <li key={m}>{m}</li>)}</ul></Panel>}
+    {d.execucao.status === 'FALHOU' && <Panel className="mt-5 p-4"><p role="alert">{d.execucao.message ?? 'A execução falhou.'}</p></Panel>}
+    <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <Panel className="p-5"><h2 className="mb-3 text-sm font-semibold text-ink">Situação das notas</h2>
+        {breakdown ? <AuditDonut breakdown={breakdown} provisional={d.execucao.status === 'INCONCLUSIVA'} selected={selected}
+          onSelect={(k) => setFilter(k === 'review' ? 'PROBLEMAS' : situationsFor[k][0] ?? 'TODAS')} />
+          : <EmptyState title="Sem notas para exibir" />}</Panel>
+      <Panel className="p-5"><h2 className="mb-3 text-sm font-semibold text-ink">Valores somados</h2>
+        {d.totais ? <TotalsTable totals={d.totais} /> : <RunValues adnValue={d.execucao.summary?.adnValue} siegValue={d.execucao.summary?.siegValue} />}
+        <div className="mt-4 grid gap-2 border-t border-rule pt-3 text-sm sm:grid-cols-2">
+          {([['Ambiente Nacional', d.ambienteNacional], ['SIEG', d.sieg]] as const).map(([name, src]) =>
+            <p key={name}><span className="font-medium text-ink">{name}: </span>
+              <span className={src?.completo ? 'text-matched' : 'text-review'}>{!src ? 'sem dados' : src.completo ? 'lido por completo' : `incompleto — ${src.motivoIncompleto ?? ''}`}</span></p>)}
+        </div>
+      </Panel>
+    </div>
+    {d.avisos && d.avisos.length > 0 && <Section title="Avisos da auditoria">
+      <Panel className="p-4"><ul className="space-y-1 text-sm">{d.avisos.map((a) => <li key={a} className={a.startsWith('AVISO') ? 'text-review' : 'text-muted'}>{a}</li>)}</ul></Panel>
+    </Section>}
+    <Section title="Notas" description="Comparação nota a nota pela chave de acesso. Valores do XML do Ambiente Nacional.">
+      <div className="mb-3 flex flex-wrap items-end gap-2">
+        <div className="flex flex-wrap gap-2" aria-label="Filtrar notas">
+          {filterSituations.filter((k) => k !== 'CANCELADA_FORA_DO_SIEG' || count('CANCELADA_FORA_DO_SIEG') > 0).map((key) =>
+            <Button key={key} variant={filter === key ? 'primary' : 'secondary'} onClick={() => setFilter(key)} aria-pressed={filter === key}>{label[key]}</Button>)}
+        </div>
+        <label className="ml-auto block text-sm">Buscar nota<input type="search" value={search} onChange={(e) => setSearch(e.target.value)}
+          placeholder="Número, chave ou tomador" className="w-64 rounded-md border border-rule bg-surface px-3 py-1.5 text-sm" /></label>
+      </div>
+      <Panel className="overflow-x-auto">
+        {visible.length === 0 ? <EmptyState title={term ? 'Nenhuma nota encontrada na busca' : filter === 'PROBLEMAS' ? 'Nenhuma pendência nesta auditoria' : 'Nenhuma nota neste filtro'} /> :
+        <table className="w-full text-sm">
+          <thead><tr className="text-left text-xs text-muted"><th className="p-3 font-medium">Nº</th><th className="p-3 font-medium">Emissão</th>
+            <th className="p-3 text-right font-medium">Valor do serviço</th><th className="p-3 text-right font-medium">Valor líquido</th>
+            <th className="p-3 font-medium">Tomador</th><th className="p-3 font-medium">Situação</th><th className="p-3 font-medium">Chave de acesso</th></tr></thead>
+          <tbody className="divide-y divide-rule">
+            {visible.map((n) => <tr key={n.chave} className="align-top">
+              <td className="p-3 font-medium text-ink">{n.numero ?? '—'}</td>
+              <td className="p-3 whitespace-nowrap">{dateLabel(n.emissao)}</td>
+              <td className="num p-3 text-right">{money(n.valorServico)}</td>
+              <td className="num p-3 text-right">{money(n.valorLiquido)}</td>
+              <td className="p-3 whitespace-nowrap">{taxId(n.tomador)}</td>
+              <td className={`p-3 ${situationTone[n.situacao]}`}>{noteSituation[n.situacao]}
+                {n.canceladaNoAdn && n.situacao !== 'CANCELADA_FORA_DO_SIEG' && <p className="text-xs font-normal text-muted">Cancelada no Ambiente Nacional</p>}
+                {n.detalhes.map((x) => <p key={x} className="text-xs font-normal text-muted">{x}</p>)}
+                {n.confirmacaoPorChave && <p className="text-xs font-normal text-muted">{n.confirmacaoPorChave === 'ENCONTRADA_POR_CHAVE' ? 'Encontrada no SIEG ao buscar pela chave' : n.confirmacaoPorChave === 'AUSENTE_CONFIRMADA' ? 'Ausência confirmada pela chave' : 'Busca pela chave sem resposta'}</p>}
+              </td>
+              <td className="p-3 break-all font-mono text-xs text-muted">{n.chave}</td>
+            </tr>)}
+          </tbody>
+          <tfoot><tr className="text-sm"><th scope="row" colSpan={2} className="p-3 text-left font-medium text-muted">{visible.length} {visible.length === 1 ? 'nota' : 'notas'} neste filtro</th>
+            <td className="num p-3 text-right font-semibold text-ink">{money(sumValues(visible.map((n) => n.valorServico)))}</td>
+            <td className="num p-3 text-right font-semibold text-ink">{money(sumValues(visible.map((n) => n.valorLiquido)))}</td><td colSpan={3} /></tr></tfoot>
+        </table>}
+      </Panel>
+    </Section>
+  </>;
+}
+
+/** Soma exata de valores decimais em texto (em centavos), para o rodapé da tabela filtrada. */
+function sumValues(values: (string | null)[]): string {
+  let cents = 0n;
+  for (const v of values) {
+    if (!v) continue;
+    const [int = '0', frac = ''] = v.replace('-', '').split('.');
+    const units = BigInt(int + frac.padEnd(2, '0').slice(0, 2));
+    cents += v.startsWith('-') ? -units : units;
+  }
+  const negative = cents < 0n;
+  const digits = (negative ? -cents : cents).toString().padStart(3, '0');
+  return `${negative ? '-' : ''}${digits.slice(0, -2)}.${digits.slice(-2)}`;
+}
+function LoginForm() {
+  const form = useQuery({ queryKey: ['access', 'login'], queryFn: () => read('/login', loginFormSchema), retry: false });
+  const status = new URLSearchParams(useLocation().search).get('login');
+  return <>
+    {status === 'erro' && <p role="alert">O login não foi concluído. Tente novamente.</p>}
+    {status === 'limite' && <p role="alert">Muitas tentativas. Aguarde um minuto e tente novamente.</p>}
+    {form.isPending && <p role="status">Preparando login…</p>}
+    {form.isError && <><p role="alert">{form.error.message}</p><Button onClick={() => void form.refetch()}>Tentar de novo</Button></>}
+    {form.data && <form action={`${base}/login`} method="post" className="space-y-3">
+      <input type="hidden" name={form.data.csrfParameter} value={form.data.csrfToken} />
+      <label className="block text-sm">Usuário<input name="username" autoComplete="username" required maxLength={64} className={fieldClass} /></label>
+      <label className="block text-sm">Senha<input name="password" type="password" autoComplete="current-password" required maxLength={128} className={fieldClass} /></label>
+      <Button variant="primary" type="submit" className="w-full">Entrar</Button>
+    </form>}
+    <a href="/oauth2/authorization/keycloak" className="inline-block text-sm font-medium text-brand hover:underline">Entrar com conta do escritório</a>
+  </>;
 }
 
 function AccessPage() {
-  const session = useQuery({ queryKey: ['access', 'session'], queryFn: () => read('/session', sessionSchema), retry: false });
-  const loginError = new URLSearchParams(window.location.search).get('login') === 'erro';
+  const location = useLocation();
+  const session = useQuery({
+    queryKey: ['access', 'session'], queryFn: () => read('/session', sessionSchema),
+    retry: false, refetchOnWindowFocus: true,
+  });
+  const identity = session.data;
+  const logout = identity && <form action={base + '/logout'} method="post">
+    <input type="hidden" name={identity.csrfParameter} value={identity.csrfToken} />
+    <Button type="submit">Sair</Button>
+  </form>;
+
+  if (location.pathname === '/acesso') return <Navigate to={{ pathname: '/', search: location.search }} replace />;
+
+  if (session.isSuccess && identity?.active) return (
+      <Routes>
+        <Route element={<AppShell identity={{ userName: identity.userName ?? 'Usuário', administrator: identity.administrator, logout }} />}>
+          <Route index element={<>
+            <PageHeader title="Conciliação" description="NFS-e emitidas: Ambiente Nacional comparado com o SIEG, nota a nota."
+              aside={identity.administrator && <a href="#cadastros" className="text-sm font-medium text-brand hover:underline">Usuários e CNPJs</a>} />
+            <PortfolioOverview session={identity} />
+            {identity.administrator && <section aria-labelledby="cadastros" className="mt-8">
+              <h2 id="cadastros" className="text-xl font-semibold">Usuários e CNPJs</h2>
+              <Administration session={identity} />
+            </section>}
+          </>} />
+          <Route path="empresas" element={<><PageHeader title="Empresas" /><AssignedCompanies session={identity} /></>} />
+          <Route path="empresas/:id" element={<CompanyAuditPage session={identity} />} />
+          <Route path="empresas/:id/auditorias/:run" element={<AuditDetailPage session={identity} />} />
+          <Route path="auditorias" element={<><PageHeader title="Auditorias" description="Última auditoria de cada empresa, com o gráfico das notas e os valores." /><PortfolioOverview session={identity} title={false} /></>} />
+          {fiscalModules.map(({ path, title, description, page: Page }) => (
+            <Route key={path} path={path} element={<><PageHeader title={title} description={description} /><Page session={identity} /></>} />
+          ))}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+  );
+
   return (
-    <main className="mx-auto min-h-screen max-w-5xl px-5 py-8">
-      <PageHeader title={session.data?.administrator ? 'Usuários e CNPJs' : 'Acesso ao Fiscal Audit'}
-        description={session.data?.administrator ? 'Cadastre empresas e controle os vínculos dos usuários.' : undefined}
-        aside={session.data ? <form action={base + '/logout'} method="post">
-          <input type="hidden" name={session.data.csrfParameter} value={session.data.csrfToken} />
-          <Button type="submit">Sair</Button>
-        </form> : undefined} />
-      {session.isPending ? <p role="status" className="mt-5">Verificando sessão…</p> : null}
-      {session.isError ? <Panel className="mt-5 max-w-md space-y-3 p-5">
-        {loginError ? <p role="alert">O login não foi concluído. Tente novamente.</p> : null}
-        {session.error instanceof AccessError && session.error.status === 401
-          ? <a href="/oauth2/authorization/keycloak" className="inline-block rounded-md bg-brand px-4 py-2 text-sm font-semibold text-white">Entrar com Keycloak</a>
-          : <p role="alert">{session.error.message}</p>}
-      </Panel> : null}
-      {session.data && !session.data.active ? <p role="alert" className="mt-5">Este usuário está sem acesso. Consulte o administrador.</p> : null}
-      {session.data?.active ? (session.data.administrator ? <Administration session={session.data} /> : <AssignedCompanies session={session.data} />) : null}
+    <main className="grid min-h-screen place-items-center px-5 py-8">
+      <Panel className="w-full max-w-sm space-y-4 p-7">
+        <PageHeader title="Fiscal Audit" />
+        {session.isPending ? <p role="status">Verificando sessão…</p> : null}
+        {session.isError && (session.error instanceof AccessError && session.error.status === 401
+          ? <LoginForm />
+          : <><p role="alert">{session.error.message}</p><Button onClick={() => void session.refetch()}>Tentar de novo</Button></>)}
+        {session.isSuccess && identity && !identity.active && <>
+          <p role="alert">Este usuário está sem acesso. Consulte o administrador.</p>
+          {logout}
+        </>}
+      </Panel>
     </main>
   );
 }
 
 export function AccessApp() {
   const [client] = useState(createQueryClient);
-  return <QueryClientProvider client={client}><AccessPage /></QueryClientProvider>;
+  return <QueryClientProvider client={client}><BrowserRouter><AccessPage /></BrowserRouter></QueryClientProvider>;
 }

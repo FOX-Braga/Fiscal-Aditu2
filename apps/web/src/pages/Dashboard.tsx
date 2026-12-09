@@ -26,15 +26,15 @@ function noComparisonReason(audit: AuditRun): string {
   return 'Sem comparação.';
 }
 
-function CompanyRow({ company, audit }: { company: Company; audit: AuditRun | undefined }) {
+export function CompanyRow({ company, audit, href }: {
+  company: Pick<Company, 'id' | 'name' | 'cnpj'>;
+  audit?: AuditRun | undefined;
+  href?: string;
+}) {
   const reference = audit?.sources.find((s) => s.role === 'REFERENCIA');
   const destination = audit?.sources.find((s) => s.role === 'DESTINO');
-  return (
-    <li className="border-b border-rule last:border-b-0">
-      <Link
-        to={audit ? `/auditorias/${audit.id}` : `/empresas/${company.id}`}
-        className="group grid grid-cols-1 items-center gap-x-8 gap-y-3 px-5 py-4 hover:bg-paper/70 md:grid-cols-[minmax(14rem,18rem)_1fr_8.5rem]"
-      >
+  const layout = 'group grid grid-cols-1 items-center gap-x-8 gap-y-3 px-5 py-4 md:grid-cols-[minmax(14rem,18rem)_1fr_8.5rem]';
+  const row = <>
         <div className="min-w-0">
           <p className="truncate font-medium text-ink group-hover:text-brand">{company.name}</p>
           <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -48,7 +48,7 @@ function CompanyRow({ company, audit }: { company: Company; audit: AuditRun | un
           ) : audit ? (
             <NoComparisonStrip reason={noComparisonReason(audit)} />
           ) : (
-            <NoComparisonStrip reason="Nenhuma auditoria executada." />
+            <NoComparisonStrip reason={href ? 'Nenhuma auditoria executada.' : 'Resultados fiscais indisponíveis no painel.'} />
           )}
         </div>
         <dl className="num grid grid-cols-[auto_auto] justify-end gap-x-3 text-right text-xs max-md:justify-start max-md:text-left">
@@ -57,7 +57,10 @@ function CompanyRow({ company, audit }: { company: Company; audit: AuditRun | un
           <dt className="text-muted">SIEG</dt>
           <dd className="text-ink">{destination?.documentCount !== undefined ? formatInteger(destination.documentCount) : '—'}</dd>
         </dl>
-      </Link>
+      </>;
+  return (
+    <li className="border-b border-rule last:border-b-0">
+      {href ? <Link to={href} className={`${layout} hover:bg-paper/70`}>{row}</Link> : <div className={layout}>{row}</div>}
     </li>
   );
 }
@@ -175,9 +178,11 @@ export function Dashboard() {
           <Section title="Empresas" description="Cada quadrado é uma nota que não bateu. A cor diz o que aconteceu com ela.">
             <Panel>
               <ul>
-                {companies.data.map((company) => (
-                  <CompanyRow key={company.id} company={company} audit={latest.get(company.id)} />
-                ))}
+                {companies.data.map((company) => {
+                  const audit = latest.get(company.id);
+                  return <CompanyRow key={company.id} company={company} audit={audit}
+                    href={audit ? `/auditorias/${audit.id}` : `/empresas/${company.id}`} />;
+                })}
               </ul>
             </Panel>
             <div className="mt-3">

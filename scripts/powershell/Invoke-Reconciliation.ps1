@@ -27,7 +27,16 @@ if ($OutputDir.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'O relatório contém dados fiscais reais: use uma pasta fora do repositório.'
 }
 
-$secure = Read-Host 'Token de leitura do OpenBao (nao sera exibido)' -AsSecureString
+$approleFile = Join-Path $env:USERPROFILE 'FiscalAudit\openbao-approle.json'
+if (Test-Path -LiteralPath $approleFile) {
+    # Login automático (AppRole) criado por Initialize-OpenBaoAppRole.ps1: nada é digitado.
+    $login = Invoke-RestMethod -Method POST -Uri 'http://127.0.0.1:8200/v1/auth/approle/login' -UseBasicParsing `
+        -ContentType 'application/json' -Body (Get-Content -LiteralPath $approleFile -Raw)
+    $secure = ConvertTo-SecureString $login.auth.client_token -AsPlainText -Force
+    $login = $null
+} else {
+    $secure = Read-Host 'Token de leitura do OpenBao (nao sera exibido)' -AsSecureString
+}
 $settings = @{
     FA_BAO_TOKEN              = [System.Net.NetworkCredential]::new('', $secure).Password
     FA_EXTERNAL_CALLS_ENABLED = 'true'

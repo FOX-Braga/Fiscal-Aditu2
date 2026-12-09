@@ -1,7 +1,9 @@
 package com.fiscalaudit.connectors.sieg;
 
 import com.fiscalaudit.fiscaldocuments.domain.InvalidFiscalXmlException;
+import com.fiscalaudit.fiscaldocuments.domain.MunicipalNfse;
 import com.fiscalaudit.fiscaldocuments.domain.NfseDocument;
+import com.fiscalaudit.fiscaldocuments.xml.AbrasfNfseParser;
 import com.fiscalaudit.fiscaldocuments.xml.NfseNacionalParser;
 import com.fiscalaudit.shared.Cnpj;
 import java.time.LocalDate;
@@ -20,6 +22,7 @@ public final class SiegInventoryReader {
 
     private final SiegClient client;
     private final NfseNacionalParser parser;
+    private final AbrasfNfseParser abrasf = new AbrasfNfseParser();
 
     public SiegInventoryReader(SiegClient client, NfseNacionalParser parser) {
         this.client = Objects.requireNonNull(client, "client");
@@ -32,6 +35,7 @@ public final class SiegInventoryReader {
         List<NfseDocument> notas = new ArrayList<>();
         List<String> fora = new ArrayList<>();
         List<String> naoLidos = new ArrayList<>();
+        List<MunicipalNfse> municipais = new ArrayList<>();
         int contagem;
         try {
             contagem = client.contarNfse(empresa, inicio, fim);
@@ -58,7 +62,7 @@ public final class SiegInventoryReader {
             paginas++;
             recebidos += xmls.size();
             for (byte[] xml : xmls) {
-                classify(xml, empresa, mes, zona, notas, fora, naoLidos);
+                classify(xml, empresa, mes, zona, notas, municipais, fora, naoLidos);
             }
             if (xmls.size() < SiegClient.TAKE_MAXIMO) {
                 break;
@@ -71,16 +75,32 @@ public final class SiegInventoryReader {
             motivo = naoLidos.size() + " XML(s) do SIEG não puderam ser comparados pela chave";
         }
         return new SiegInventory(motivo == null, motivo, notas, contagem, recebidos, paginas,
-                fora, naoLidos);
+                fora, naoLidos, municipais);
     }
 
     private void classify(byte[] xml, Cnpj empresa, YearMonth mes, ZoneId zona, List<NfseDocument> notas,
-            List<String> fora, List<String> naoLidos) {
+            List<MunicipalNfse> municipais, List<String> fora, List<String> naoLidos) {
         NfseDocument nota;
         try {
             nota = parser.parse(xml);
         } catch (InvalidFiscalXmlException e) {
-            naoLidos.add(e.getMessage());
+            if (!abrasf.isAbrasf(xml)) {
+                naoLidos.add(e.getMessage());
+                return;
+            }
+            try {
+                for (MunicipalNfse m : abrasf.parse(xml)) {
+                    if (!empresa.value().equals(m.prestador())) {
+                        fora.add("municipal " + m.numero() + ": prestador diferente da empresa");
+                    } else if (m.dataEmissao() == null || !YearMonth.from(m.dataEmissao()).equals(mes)) {
+                        fora.add("municipal " + m.numero() + ": emitida em " + m.dataEmissao());
+                    } else {
+                        municipais.add(m);
+                    }
+                }
+            } catch (InvalidFiscalXmlException municipal) {
+                naoLidos.add("XML municipal ilegível: " + municipal.getMessage());
+            }
             return;
         }
         if (!empresa.value().equals(nota.prestador())) {

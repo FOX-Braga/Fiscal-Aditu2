@@ -49,6 +49,7 @@ class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
 
     private final Environment env;
     private int exitCode;
+    private String certificadoUsado;
 
     ReconcileOnceRunner(Environment env) {
         this.env = env;
@@ -69,32 +70,56 @@ class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
         CompressedPayloads payloads = CompressedPayloads.defaults();
         NfseNacionalParser parser = new NfseNacionalParser();
 
-        HttpClient adnHttp = HttpClient.newBuilder()
-                .sslContext(WindowsCertificateStore.sslContext(required("ADN_CERT_THUMBPRINT")))
-                .connectTimeout(Duration.ofSeconds(15))
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .build();
-        AdnDistributionClient adnClient = new AdnDistributionClient(URI.create(required("ADN_BASE_URL")), adnHttp,
-                Duration.ofSeconds(60), payloads);
-        AdnInventoryReader adnReader = new AdnInventoryReader(adnClient, parser, d -> Thread.sleep(d.toMillis()),
-                Duration.ofMillis(500), env.getProperty("ADN_MAX_PAGES", Integer.class, 2000));
-
-        // HTTP/1.1: via HTTP/2 o POST vazio de create-jwt sai sem Content-Length e o SIEG responde 411 (09/12/2026).
+        // HTTP/1.1 preserva o Content-Length exigido pelo POST vazio de create-jwt no SIEG.
         HttpClient plainHttp = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(15))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
-        String apiKey = new OpenBaoKv(URI.create(env.getProperty("OPENBAO_ADDR", "http://127.0.0.1:8200")), plainHttp)
-                .read(required("FA_BAO_TOKEN"), required("SIEG_SECRET_REF"), required("SIEG_SECRET_FIELD"));
+        var vault = new OpenBaoKv(URI.create(env.getProperty("OPENBAO_ADDR", "http://127.0.0.1:8200")), plainHttp);
+        // Certificados do escritório (procuração), em ordem de tentativa: ADN_CERT_SECRET_REFS="ref1,ref2".
+        List<String> certRefs = new java.util.ArrayList<>();
+        for (String ref : (env.getProperty("ADN_CERT_SECRET_REFS", "") + "," + env.getProperty("ADN_CERT_SECRET_REF", ""))
+                .split(",")) {
+            if (!ref.isBlank() && !certRefs.contains(ref.trim())) certRefs.add(ref.trim());
+        }
+        if (certRefs.isEmpty()) certRefs.add("windows:" + required("ADN_CERT_THUMBPRINT"));
+        int maxPages = env.getProperty("ADN_MAX_PAGES", Integer.class, 2000);
+        URI adnBase = URI.create(required("ADN_BASE_URL"));
+
+        String apiKey = vault.read(required("FA_BAO_TOKEN"), required("SIEG_SECRET_REF"), required("SIEG_SECRET_FIELD"));
         SiegClient siegClient = new SiegClient(URI.create(required("SIEG_BASE_URL")), apiKey, plainHttp,
                 Duration.ofSeconds(120), d -> Thread.sleep(d.toMillis()), Instant::now, payloads);
         SiegInventoryReader siegReader = new SiegInventoryReader(siegClient, parser);
 
         MonthlyReconciliation reconciliation = new MonthlyReconciliation(
                 (c, m, z) -> {
-                    LOG.info("ADN: lendo a fila de distribuição de {} ...", c.formatted());
-                    return adnReader.read(c, m, z, 0);
+                    com.fiscalaudit.connectors.adn.AdnInventory last = null;
+                    for (String ref : certRefs) {
+                        String label = ref.startsWith("windows:") ? "certificado do Windows" : ref.substring(ref.lastIndexOf('/') + 1);
+                        LOG.info("ADN: lendo a fila de distribuição de {} com {} ...", c.formatted(), label);
+                        try {
+                            var ssl = ref.startsWith("windows:")
+                                    ? WindowsCertificateStore.sslContext(ref.substring("windows:".length()))
+                                    : StoredCertificate.sslContext(vault.readData(required("FA_BAO_CERT_TOKEN"), ref));
+                            HttpClient adnHttp = HttpClient.newBuilder().sslContext(ssl)
+                                    .connectTimeout(Duration.ofSeconds(15)).followRedirects(HttpClient.Redirect.NEVER).build();
+                            var reader = new AdnInventoryReader(new AdnDistributionClient(adnBase, adnHttp,
+                                    Duration.ofSeconds(60), payloads), parser, d -> Thread.sleep(d.toMillis()),
+                                    Duration.ofMillis(500), maxPages);
+                            last = reader.read(c, m, z, 0);
+                        } catch (RuntimeException e) {
+                            last = new com.fiscalaudit.connectors.adn.AdnInventory(false, label + ": " + e.getMessage(),
+                                    List.of(), java.util.Set.of(), 0, 0, 0, List.of(), null);
+                        }
+                        // Recusa logo na primeira página (sem procuração para este CNPJ): tenta o próximo certificado.
+                        if (last.completo() || last.documentosLidos() > 0) {
+                            certificadoUsado = label;
+                            return last;
+                        }
+                        LOG.warn("ADN: {} não obteve a fila de {}: {}", label, c.formatted(), last.motivoIncompleto());
+                    }
+                    return last;
                 },
                 new MonthlyReconciliation.SiegSource() {
                     @Override
@@ -133,6 +158,7 @@ class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
         adn.put("completo", o.adn().completo());
         adn.put("motivoIncompleto", o.adn().motivoIncompleto());
         adn.put("tipoConsulta", o.adn().tipoConsulta());
+        adn.put("certificadoUsado", certificadoUsado);
         adn.put("paginas", o.adn().paginas());
         adn.put("documentosLidos", o.adn().documentosLidos());
         adn.put("ultimoNsu", o.adn().ultimoNsu());
@@ -147,12 +173,16 @@ class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
         sieg.put("xmlsRecebidos", o.sieg().xmlsRecebidos());
         sieg.put("paginas", o.sieg().paginas());
         sieg.put("nfseNoEscopo", o.sieg().notas().size());
+        sieg.put("espelhosMunicipais", o.sieg().municipais().size());
+        sieg.put("municipaisSemCorrespondente", o.municipaisSemPar().size());
         sieg.put("foraDoEscopo", o.sieg().foraDoEscopo());
         sieg.put("naoInterpretados", o.sieg().naoInterpretados());
         report.put("sieg", sieg);
+        report.put("totais", AuditTotals.of(o));
         report.put("resultado", o.resultado());
         report.put("confirmacoesPorChave", o.confirmacoes());
         report.put("avisos", o.avisos());
+        report.put("notas", AuditNotes.rows(o, ZoneId.of(env.getProperty("FA_OFFICE_TIMEZONE", "America/Sao_Paulo"))));
         try {
             Files.createDirectories(dir);
             Path file = dir.resolve("conciliacao-" + empresa.value() + "-" + mes + "-"

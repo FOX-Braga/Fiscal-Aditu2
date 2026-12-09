@@ -1,6 +1,8 @@
 # Login e administração de CNPJs
 
-O painel autenticado local funciona em `http://127.0.0.1:5174/acesso`, separado da demonstração. O Keycloak controla as credenciais. No Fiscal Audit, o administrador cadastra o CNPJ, adiciona o usuário pelo ID do Keycloak e concede ou revoga acesso empresa por empresa. A remoção apaga o cadastro e os vínculos no Fiscal Audit. O administrador de identidades pode desativar também a conta no Keycloak, quando aplicável.
+O modo autenticado abre em `http://127.0.0.1:5174/`. Após o login, a aplicação mostra o painel de conciliação e as empresas autorizadas. Na página inicial, administradores podem cadastrar logins locais, cadastrar CNPJs e conceder ou revogar acesso por empresa. As contas já existentes no Keycloak entram pelo link **Entrar com conta do escritório**.
+
+O Fiscal Audit guarda somente o hash PBKDF2 das senhas locais. A autenticação local usa a mesma sessão HTTP do aplicativo, proteção CSRF e limite de tentativas. A remoção de um usuário do Fiscal Audit revoga os vínculos e elimina sua credencial local. A conta do Keycloak, quando existir, é administrada no provedor.
 
 ## Ambiente local
 
@@ -8,7 +10,23 @@ O painel autenticado local funciona em `http://127.0.0.1:5174/acesso`, separado 
 2. No PostgreSQL local, crie o banco `fiscal_access` com o papel exclusivo `fa_access` como proprietário e a senha correspondente. A API executa a migração Flyway ao iniciar com o perfil `identity`.
 3. Abra `http://127.0.0.1:8180/admin/`. No realm `fiscal-audit`, abra o usuário importado `administrador-fiscal` e defina uma credencial temporária. No primeiro login, ele deverá trocar a senha. O OTP (segundo fator por aplicativo) está desativado por decisão do desenvolvedor em 08/12/2026. Caso escolha outro administrador, defina o ID do usuário em `FA_ACCESS_ADMIN_SUBJECT`. Para operadores, crie as identidades no Keycloak e vincule-as pelo painel.
 4. Com o JAR da API já compilado, execute `& .\scripts\powershell\Start-AccessApi.ps1` na raiz do repositório. O script inicia a API em 8083 com o perfil `identity` e lê somente as configurações necessárias do `.env`. O HTTP com cookie sem flag Secure é limitado ao loopback neste script.
-5. Em outro terminal, a partir de `apps/web`, execute `npm run dev:identity`. Abra a interface autenticada na porta 5174.
+5. Em outro terminal, a partir de `apps/web`, execute `npm run dev:identity`. Abra a interface autenticada na porta 5174. O perfil aplica as migrações do banco de acesso na inicialização.
+
+## Auditoria por empresa
+
+Em **Empresas**, abra a empresa e localize **Certificado digital A1**. Um administrador pode enviar ou substituir um `.pfx` ou `.p12` de até 128 KB e informar sua senha. A API verifica a chave privada e a validade, guarda o arquivo e a senha no KV v2 do OpenBao e exibe somente o titular, a validade e a impressão digital. O worker carrega o A1 em memória para autenticar a consulta ao ADN em Windows ou Linux.
+
+Configure um token dedicado em `FA_BAO_CERT_TOKEN` com a seguinte política do OpenBao:
+
+```hcl
+path "kv/data/fiscal-audit/certificates/*" {
+  capabilities = ["create", "read", "update"]
+}
+```
+
+Para habilitar as auditorias, empacote a API e o worker. No Windows, inicie a API com `Start-AccessApi.ps1 -EnableAudits -EnableCertificateUploads`. O terminal pede o token do cofre de certificados e o token de leitura da credencial SIEG. O modo local anterior, com thumbprint do Windows, continua disponível com `-EnableAudits`.
+
+Na VPS, configure `FA_ACCESS_AUDIT_WORKER_JAR` com o caminho absoluto do JAR do worker, `FA_BAO_TOKEN` com leitura de `kv/data/SIEG`, `FA_BAO_CERT_TOKEN` com a política de certificados e `OPENBAO_ADDR` com o endereço do cofre. Use HTTPS para o painel e para o OpenBao quando a conexão ao cofre sair do loopback. Injete os tokens no ambiente do serviço e mantenha o OpenBao persistente. O worker recebe o CNPJ do cadastro e a competência, consulta ADN e SIEG em modo somente leitura e salva o relatório no diretório `FA_ACCESS_AUDIT_REPORTS` ou em `FiscalAudit/execucoes` no perfil do usuário do serviço.
 
 O Keycloak de desenvolvimento importa o realm apenas na primeira inicialização. Se mudar o segredo do cliente depois da importação, ajuste o segredo no console ou sincronize o valor local.
 

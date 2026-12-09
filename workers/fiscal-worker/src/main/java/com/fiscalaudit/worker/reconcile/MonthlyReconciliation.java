@@ -3,6 +3,7 @@ package com.fiscalaudit.worker.reconcile;
 import com.fiscalaudit.connectors.adn.AdnInventory;
 import com.fiscalaudit.connectors.sieg.SiegInventory;
 import com.fiscalaudit.fiscaldocuments.domain.InvalidFiscalXmlException;
+import com.fiscalaudit.fiscaldocuments.domain.MunicipalNfse;
 import com.fiscalaudit.fiscaldocuments.domain.NfseDocument;
 import com.fiscalaudit.fiscaldocuments.xml.NfseNacionalParser;
 import com.fiscalaudit.reconciliation.domain.Discrepancy;
@@ -56,7 +57,9 @@ final class MonthlyReconciliation {
             SiegInventory sieg,
             ReconciliationResult resultado,
             List<Confirmation> confirmacoes,
-            List<String> avisos) {
+            List<String> avisos,
+            Map<String, MunicipalNfse> espelhos,
+            List<MunicipalNfse> municipaisSemPar) {
     }
 
     private final AdnSource adn;
@@ -90,7 +93,48 @@ final class MonthlyReconciliation {
         siegInventory.notas().forEach(n -> porChave.putIfAbsent(n.chaveAcesso(), n));
         adnInventory.notas().forEach(n -> porChave.put(n.chaveAcesso(), n));
         List<String> avisos = avisos(resultado, confirmacoes, porChave, mes, zona);
-        return new Outcome(adnInventory, siegInventory, resultado, List.copyOf(confirmacoes.values()), avisos);
+        Map<String, MunicipalNfse> espelhos = new java.util.LinkedHashMap<>();
+        List<MunicipalNfse> semPar = pairMunicipal(adnInventory.notas(), siegInventory.municipais(), zona, espelhos);
+        for (MunicipalNfse m : semPar) {
+            avisos.add("AVISO: NFS-e municipal nº " + m.numero() + ", emitida em "
+                    + (m.dataEmissao() == null ? "?" : DATA.format(m.dataEmissao())) + ", valor "
+                    + (m.valorServico() == null ? "?" : moeda(m.valorServico()))
+                    + ", está no SIEG no layout da prefeitura e não corresponde a nenhuma NFS-e do Ambiente Nacional.");
+        }
+        if (!siegInventory.municipais().isEmpty() && semPar.isEmpty()) {
+            avisos.add("INFO: o SIEG também guarda " + siegInventory.municipais().size()
+                    + " espelho(s) municipal(is) (layout da prefeitura) das notas nacionais; todos correspondem a uma NFS-e nacional.");
+        }
+        return new Outcome(adnInventory, siegInventory, resultado, List.copyOf(confirmacoes.values()), avisos,
+                espelhos, semPar);
+    }
+
+    /**
+     * Liga cada NFS-e municipal (sem chave nacional) a uma nota nacional com o mesmo prestador, data de emissão,
+     * valor do serviço e tomador. É uma correspondência provável, não identidade fiscal: serve para explicar o
+     * espelho municipal, nunca para dar a nota nacional como presente no SIEG.
+     */
+    static List<MunicipalNfse> pairMunicipal(List<NfseDocument> nacionais, List<MunicipalNfse> municipais, ZoneId zona,
+            Map<String, MunicipalNfse> pares) {
+        List<MunicipalNfse> semPar = new ArrayList<>();
+        java.util.Set<String> usadas = new java.util.HashSet<>();
+        for (MunicipalNfse m : municipais) {
+            NfseDocument par = nacionais.stream()
+                    .filter(n -> !usadas.contains(n.chaveAcesso()))
+                    .filter(n -> n.prestador().equals(m.prestador()))
+                    .filter(n -> n.dataEmissao().atZoneSameInstant(zona).toLocalDate().equals(m.dataEmissao()))
+                    .filter(n -> n.valorServico() != null && m.valorServico() != null
+                            && n.valorServico().compareTo(m.valorServico()) == 0)
+                    .filter(n -> n.tomador() == null || m.tomador() == null || n.tomador().equals(m.tomador()))
+                    .findFirst().orElse(null);
+            if (par == null) {
+                semPar.add(m);
+            } else {
+                usadas.add(par.chaveAcesso());
+                pares.put(par.chaveAcesso(), m);
+            }
+        }
+        return semPar;
     }
 
     private static List<InventoryItem> items(List<NfseDocument> notas, Set<String> canceladas, ZoneId zona) {

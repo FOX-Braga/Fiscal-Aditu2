@@ -1,23 +1,27 @@
 package com.fiscalaudit.api.access;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 final class AccessStore {
     private final JdbcClient db;
-    private final UUID administrator;
+    private final Set<UUID> administrators;
 
-    AccessStore(JdbcClient db, UUID administrator) {
+    AccessStore(JdbcClient db, Set<UUID> administrators) {
         this.db = db;
-        this.administrator = administrator;
-        db.sql("INSERT INTO fiscal_access.app_user (id, name) VALUES (?, 'Administrador') ON CONFLICT DO NOTHING")
-                .param(administrator).update();
+        this.administrators = Set.copyOf(administrators);
+        for (UUID administrator : this.administrators) {
+            db.sql("INSERT INTO fiscal_access.app_user (id, name) VALUES (?, 'Administrador') ON CONFLICT DO NOTHING")
+                    .param(administrator).update();
+        }
     }
 
     boolean isAdministrator(UUID id) {
-        return administrator.equals(id);
+        return administrators.contains(id);
     }
 
     boolean hasUser(UUID id) {
@@ -55,14 +59,29 @@ final class AccessStore {
                 .params(id, name).update() == 1;
     }
 
+    void addCredential(String name, String username, String passwordHash) {
+        db.sql("""
+                WITH created_user AS (
+                    INSERT INTO fiscal_access.app_user (id, name) VALUES (?, ?) RETURNING id
+                )
+                INSERT INTO fiscal_access.local_credential (user_id, username, password_hash)
+                SELECT id, ?, ? FROM created_user
+                """).params(UUID.randomUUID(), name, username, passwordHash).update();
+    }
+
+    Optional<Credential> credential(String username) {
+        return db.sql("SELECT user_id, username, password_hash FROM fiscal_access.local_credential WHERE username = ?")
+                .param(username).query(Credential.class).optional();
+    }
+
     boolean addCompany(String cnpj, String name) {
         return db.sql("INSERT INTO fiscal_access.company (id, cnpj, name) VALUES (?, ?, ?) ON CONFLICT (cnpj) DO NOTHING")
                 .params(UUID.randomUUID(), cnpj, name).update() == 1;
     }
 
     boolean deleteUser(UUID id) {
-        return db.sql("DELETE FROM fiscal_access.app_user WHERE id = ? AND id <> ?")
-                .params(id, administrator).update() == 1;
+        return !isAdministrator(id) && db.sql("DELETE FROM fiscal_access.app_user WHERE id = ?")
+                .param(id).update() == 1;
     }
 
     void grant(UUID user, UUID company) {
@@ -76,6 +95,7 @@ final class AccessStore {
     }
 
     record User(UUID id, String name, boolean administrator) {}
+    record Credential(UUID userId, String username, String passwordHash) {}
     record Company(UUID id, String cnpj, String name) {}
     record Grant(UUID userId, UUID companyId) {}
 }
