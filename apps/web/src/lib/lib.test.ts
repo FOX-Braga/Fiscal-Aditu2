@@ -71,6 +71,7 @@ describe('formatação', () => {
 
   it('agrupa a chave de acesso em blocos de cinco', () => {
     expect(formatAccessKey('1234567890')).toBe('12345 67890');
+    expect(formatAccessKey('12345678901234DIJQ5')).toBe('12345 67890 1234D IJQ5');
   });
 
   it('calcula percentual sem dividir por zero', () => {

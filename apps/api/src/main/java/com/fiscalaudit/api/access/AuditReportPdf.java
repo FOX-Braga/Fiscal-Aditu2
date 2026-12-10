@@ -63,9 +63,11 @@ final class AuditReportPdf {
         info.setTitle("Auditoria NFS-e " + month(run.path("month").asString("")) + " - " + companyName);
         info.setCreator("Fiscal Audit");
         newPage();
-        text(bold, 15, "Relatório de auditoria de NFS-e emitidas — Ambiente Nacional × SIEG");
+        String tipo = "RECEBIDAS".equals(run.path("papel").asString("")) ? "recebidas" : "emitidas";
+        String base = "COMPETENCIA".equals(run.path("base").asString("")) ? "competência" : "data de emissão";
+        text(bold, 15, "Relatório de auditoria de NFS-e " + tipo + " — Ambiente Nacional × SIEG");
         y -= 4;
-        text(regular, 10, companyName + " · CNPJ " + formatCnpj(cnpj) + " · competência " + month(run.path("month").asString("")));
+        text(regular, 10, companyName + " · CNPJ " + formatCnpj(cnpj) + " · mês " + month(run.path("month").asString("")) + " por " + base);
         text(regular, 9, "Situação: " + status(run.path("status").asString("")) + " · iniciada " + when(run.path("startedAt"))
                 + " · concluída " + when(run.path("finishedAt")) + " · execução " + run.path("id").asString(""));
         text(regular, 8, "Relatório gerado pelo Fiscal Audit em " + WHEN.format(Instant.now())

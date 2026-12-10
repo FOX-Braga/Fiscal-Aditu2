@@ -11,7 +11,7 @@ export type BreakdownKey = keyof Breakdown;
 export const breakdownMeaning: Record<BreakdownKey, { label: string; hint: string; color: string; swatch: string }> = {
   ok: { label: 'Conferem', hint: 'Nas duas fontes, com os mesmos dados', color: 'var(--color-matched)', swatch: 'bg-matched' },
   review: { label: 'Para auditar', hint: 'Valores divergentes ou presentes só no SIEG', color: 'var(--color-review)', swatch: 'bg-review' },
-  missing: { label: 'Faltam no SIEG', hint: 'Emitidas no Ambiente Nacional e ausentes no SIEG', color: 'var(--color-missing)', swatch: 'bg-missing' },
+  missing: { label: 'Faltam no SIEG', hint: 'No Ambiente Nacional e ausentes no SIEG', color: 'var(--color-missing)', swatch: 'bg-missing' },
   cancelled: { label: 'Canceladas', hint: 'Canceladas no Ambiente Nacional e fora do SIEG (sem pendência)', color: 'var(--color-neutral)', swatch: 'bg-neutral' },
 };
 

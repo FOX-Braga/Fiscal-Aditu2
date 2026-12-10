@@ -29,7 +29,7 @@ final class AuditNotes {
 
     record Row(String chave, String numero, String emissao, String valorServico, String valorLiquido, String tomador,
             boolean canceladaNoAdn, boolean noAdn, boolean noSieg, String situacao, List<String> detalhes,
-            String confirmacaoPorChave) {
+            String confirmacaoPorChave, String prestador) {
     }
 
     static List<Row> rows(MonthlyReconciliation.Outcome o, ZoneId zona) {
@@ -51,7 +51,8 @@ final class AuditNotes {
                 List<String> detalhes = new ArrayList<>(r.detalhes());
                 detalhes.add("espelho municipal provável no SIEG: nº " + espelho.numero());
                 r = new Row(r.chave(), r.numero(), r.emissao(), r.valorServico(), r.valorLiquido(), r.tomador(),
-                        r.canceladaNoAdn(), r.noAdn(), r.noSieg(), r.situacao(), List.copyOf(detalhes), r.confirmacaoPorChave());
+                        r.canceladaNoAdn(), r.noAdn(), r.noSieg(), r.situacao(), List.copyOf(detalhes), r.confirmacaoPorChave(),
+                        r.prestador());
             }
             rows.add(r);
         }
@@ -62,7 +63,7 @@ final class AuditNotes {
         for (var m : o.municipaisSemPar()) {
             rows.add(new Row("MUNICIPAL-" + m.numero(), m.numero(), m.dataEmissao() == null ? "" : m.dataEmissao().toString(),
                     plain(m.valorServico()), plain(m.valorLiquido()), m.tomador(), m.cancelada(), false, true, SO_NO_SIEG,
-                    List.of("NFS-e no layout da prefeitura sem correspondente no Ambiente Nacional"), null));
+                    List.of("NFS-e no layout da prefeitura sem correspondente no Ambiente Nacional"), null, m.prestador()));
         }
         rows.sort(Comparator.comparing(Row::emissao).thenComparing(r -> r.numero() == null ? "" : r.numero()));
         return rows;
@@ -86,7 +87,7 @@ final class AuditNotes {
                 .toList();
         return new Row(n.chaveAcesso(), n.numero(), n.dataEmissao().atZoneSameInstant(zona).toLocalDate().toString(),
                 plain(n.valorServico()), plain(n.valorLiquido()), n.tomador(), cancelada, noAdn, noSieg, situacao,
-                detalhes, confirmacao);
+                detalhes, confirmacao, n.prestador());
     }
 
     private static String plain(java.math.BigDecimal value) {

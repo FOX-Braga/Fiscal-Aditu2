@@ -38,6 +38,14 @@ Status de cada integração (níveis do `CLAUDE.md`): `simulada` → `documentad
 | Envio de NFS-e | **[Desconhecido]** Se o envio aceita NFS-e do padrão nacional e municipal. Pergunta crítica: sem isso, a entrega ao SIEG é assistida (ADR-009). |
 | Limites | **[Desconhecido]** |
 
+**Comportamento observado (10/12/2026, somente leitura, chave do escritório):**
+
+- `baixar-xml` por chave: nota presente → HTTP 200 com o XML; nota ausente → HTTP 400 `{"IsSuccess":false,"ErrorMessage":"Erro no Download"}` (não 404). Conferido com uma chave que o SIEG tem (controle) e com chaves apontadas como faltantes. O worker registra esse 400 como `NAO_CONFIRMADA`, nunca como presença.
+- `baixar-xmls` responde com o ZIP binário direto (começa com `PK`), sem envelope JSON.
+- `contar-xmls` recusa (HTTP 400) janela de 2026-01-01 a 2026-12-10; janelas de até 4 meses funcionaram. O retorno traz a contagem por tipo (`NFe`, `NFCe`, `CTe`, `CFe`, `NFSe`).
+- Há CNPJs da carteira com **zero documentos de qualquer tipo** no SIEG por vários meses, e CNPJs com NF-e no SIEG mas **nenhuma NFS-e**: o SIEG não está capturando as NFS-e dessas empresas. A conferência é do cadastro/captura no SIEG, não da API.
+- O SIEG guarda NFS-e em layouts municipais que o Fiscal Audit ainda não lê: São Paulo (`RetornoConsulta`, namespace `prefeitura.sp.gov.br/nfe`) e e-Nota (`ConsultarNfseResposta`, namespace `e-nota-contribuinte-ws`). Esses XMLs deixam a auditoria inconclusiva; não afetam a decisão de "falta no SIEG", que é sempre pela chave nacional.
+
 **O que obter (com o suporte/comercial SIEG):**
 
 - [ ] Acesso à API no plano contratado pelo escritório e confirmação de que inclui **consulta, download e envio**.
@@ -80,6 +88,10 @@ e `https://adn.nfse.gov.br/contribuintes` (produção).
 - **`cnpjConsulta` obrigatório na prática.** `GET /DFe/{NSU}` sem `cnpjConsulta` retornou HTTP 400 `REJEICAO` com `Erros` vazio, em produção restrita (NSU 0 e 1, com e sem `lote`) e em produção. Com o próprio CNPJ do certificado em `cnpjConsulta`, a mesma consulta retornou 200. Relatos de desenvolvedores descrevem a mesma mudança desde novembro de 2026 ([exemplo](https://github.com/ticarbovapt/carbohub-gestao/pull/948)). O conector deve sempre enviar `cnpjConsulta`.
 - **[Indício]** Com `lote=false`, o ADN devolveria o documento seguinte ao NSU informado ([relato](https://github.com/omartelo/nfse4j/pull/4)). Validar antes de implementar o avanço do cursor.
 - HTTP 400 `REJEICAO` com `Erros` vazio deve ser tratado como falha da fonte (auditoria inconclusiva), nunca como lote vazio.
+- **Chave do leiaute 1.02 com letras (10/12/2026).** Em XMLs reais assinados (`versao="1.02"`), distribuídos pelo ADN e baixados do SIEG, o atributo `Id` continua `NFS` + 50 posições. Município, ambiente, tipo de inscrição, CNPJ, número e AAMM são dígitos e conferem com o XML; o código de 9 posições antes do DV traz letras maiúsculas (ex.: forma `...99999DIJQ9`). O parser aceita `[0-9A-Z]{50}` e trata a chave como identificador opaco. **[Pendente]** localizar a nota técnica oficial que descreve a mudança.
+- **E2245 — sem procuração.** `REJEICAO` com `E2245: Não há procuração da inscrição <escritório> para a inscrição <empresa>` quando o certificado do escritório não tem procuração eletrônica da empresa no Portal Nacional. Não é falha do Fiscal Audit: a empresa precisa outorgar a procuração (ou o certificado da própria empresa deve ser cadastrado).
+- **Conexão encerrada sem resposta.** `IOException: HTTP/1.1 header parser received no bytes` em várias empresas seguidas, mesmo após 4 tentativas com espera de 2 a 12 s (rodada da carteira de 10/12/2026). A auditoria fica inconclusiva; repetir mais tarde.
+- **Filas muito grandes.** Uma filial teve mais de 100.000 documentos na fila (2.000 páginas em 38 min) sem chegar ao fim; o limite de páginas deixa a auditoria inconclusiva. A leitura completa desde o NSU 0 não escala para essas empresas: é preciso guardar o cursor de NSU por empresa (Fase 05).
 
 ### Evidências (09/12/2026, somente leitura)
 

@@ -155,3 +155,28 @@ export const IconRetry = (p: IconProps) => (
     <path d="M16.5 3v3.5H13" />
   </Icon>
 );
+
+/** Usuários e acessos: duas pessoas, a da frente com chave de acesso. */
+export const IconUsers = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="7.5" cy="7" r="2.75" />
+    <path d="M2.75 16.5c.5-2.9 2.4-4.5 4.75-4.5s4.25 1.6 4.75 4.5" />
+    <path d="M12.5 4.6a2.6 2.6 0 0 1 0 4.8M14.25 12.3c1.6.5 2.6 1.9 3 4.2" />
+  </Icon>
+);
+
+/** Menu de navegação (telas estreitas). */
+export const IconMenu = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />
+  </Icon>
+);
+
+/** Automações: relógio com seta de repetição (execução periódica). */
+export const IconSchedule = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M16.6 8.4A6.75 6.75 0 1 0 15.8 13.5" />
+    <path d="M17 4.5v4h-4" />
+    <path d="M10 6.5V10l2.25 1.5" />
+  </Icon>
+);

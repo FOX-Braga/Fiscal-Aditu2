@@ -9,6 +9,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class NfseNacionalParserTest {
@@ -71,6 +72,27 @@ class NfseNacionalParserTest {
                 .replace("Id=\"NFS", "Id=\"XYZ").getBytes(StandardCharsets.UTF_8);
 
         assertThatThrownBy(() -> parser.parse(xml)).hasMessageContaining("Id");
+    }
+
+    @Test
+    void aceitaChaveDoLeiaute102ComCodigoNumericoAlfanumerico() {
+        // Forma vista em XMLs reais do leiaute 1.02 (10/12/2026): 40 dígitos, código de 9 posições com letras, DV.
+        String chave = SyntheticNfse.chave(3).substring(0, 45) + "DIJQ" + SyntheticNfse.chave(3).substring(49);
+
+        NfseDocument doc = parser.parse(SyntheticNfse.xml(chave, "2026-11-06T10:00:00-03:00", "490.00", null));
+
+        assertThat(doc.chaveAcesso()).isEqualTo(chave).hasSize(50);
+    }
+
+    @Test
+    void recusaChaveComMinusculasSimbolosOuTamanhoErrado() {
+        String base = SyntheticNfse.chave(3);
+        for (String chave : List.of(base.substring(0, 45) + "dijq" + base.substring(49),
+                base.substring(0, 49) + "-", base.substring(1), base + "0")) {
+            byte[] xml = SyntheticNfse.xml(chave, "2026-11-06T10:00:00-03:00", "490.00", null);
+
+            assertThatThrownBy(() -> parser.parse(xml)).hasMessageContaining("Id");
+        }
     }
 
     @Test
@@ -163,5 +185,39 @@ class NfseNacionalParserTest {
                 .getBytes(StandardCharsets.UTF_8);
 
         assertThatThrownBy(() -> parser.parse(xml)).hasMessageContaining("prestador");
+    }
+
+    @Test
+    void extraiCamposDoRelatorioNacionalSemConverter() {
+        String xml = new String(SyntheticNfse.xml(1), StandardCharsets.UTF_8)
+                .replace("<nNFSe>42</nNFSe>", "<nNFSe>42</nNFSe><xLocEmi>Cidade A</xLocEmi><xLocIncid>Cidade B</xLocIncid>")
+                .replace("<vTotalRet>0.00</vTotalRet>", "<vBC>1500.00</vBC><pAliqAplic>2.00</pAliqAplic><vISSQN>30.00</vISSQN><vTotalRet>0.00</vTotalRet>")
+                .replace("<prest><CNPJ>11222333000181</CNPJ></prest>", "<prest><CNPJ>11222333000181</CNPJ><xNome>PRESTADOR FICTICIO</xNome></prest>")
+                .replace("<valores><vServPrest><vServ>1500.00</vServ></vServPrest></valores>",
+                        "<serv><cServ><cTribNac>040101</cTribNac><cNBS>123456789</cNBS></cServ></serv>"
+                        + "<valores><vServPrest><vServ>1500.00</vServ></vServPrest>"
+                        + "<vDescCondIncond><vDescIncond>5.00</vDescIncond></vDescCondIncond>"
+                        + "<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>1</tpRetISSQN><pAliq>2.00</pAliq></tribMun>"
+                        + "<tribFed><piscofins><CST>01</CST><vPis>9.75</vPis><vCofins>45.00</vCofins></piscofins>"
+                        + "<vRetIRRF>22.50</vRetIRRF></tribFed></trib></valores>")
+                .replace("</DPS>", "</DPS><IBSCBS><totCIBS><gIBS><vIBSUF>0.10</vIBSUF></gIBS><gCBS><vCBS>0.90</vCBS></gCBS></totCIBS></IBSCBS>");
+        var campos = parser.parse(xml.getBytes(StandardCharsets.UTF_8)).campos();
+
+        assertThat(campos).containsEntry("nNFSe", "42").containsEntry("xLocIncid", "Cidade B")
+                .containsEntry("prestNome", "PRESTADOR FICTICIO").containsEntry("tomaNome", "TOMADOR FICTICIO")
+                .containsEntry("tomaDoc", SyntheticNfse.TOMADOR).containsEntry("cTribNac", "040101")
+                .containsEntry("cNBS", "123456789").containsEntry("tpRetISSQN", "1").containsEntry("pAliq", "2.00")
+                .containsEntry("vISSQN", "30.00").containsEntry("vPis", "9.75").containsEntry("vCofins", "45.00")
+                .containsEntry("vRetIRRF", "22.50").containsEntry("vDescIncond", "5.00")
+                .containsEntry("vIBSUF", "0.10").containsEntry("vCBS", "0.90").containsEntry("vServ", "1500.00")
+                .containsEntry("vLiq", "1425.00").containsEntry("dCompet", "2026-10-01")
+                .doesNotContainKey("vRetCSLL").doesNotContainKey("vIBSMun");
+        assertThatThrownBy(() -> campos.put("x", "y")).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void nomeDoPrestadorVemDoEmitenteQuandoEhAMesmaPessoa() {
+        var campos = parser.parse(SyntheticNfse.xml(1)).campos();
+        assertThat(campos).containsEntry("prestNome", "EMPRESA FICTICIA").containsEntry("prestDoc", SyntheticNfse.PRESTADOR);
     }
 }

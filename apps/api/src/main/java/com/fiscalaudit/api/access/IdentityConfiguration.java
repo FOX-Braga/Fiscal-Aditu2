@@ -12,7 +12,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -48,7 +47,21 @@ class IdentityConfiguration {
         var administrators = new HashSet<UUID>();
         administrators.add(administrator);
         additionalAdministrator.ifPresent(administrators::add);
-        return new AccessStore(JdbcClient.create(dataSource), administrators);
+        return new AccessStore(dataSource, administrators);
+    }
+
+    /**
+     * Cursor e documentos da fila do ADN (ADR-016), no mesmo banco de acesso (depois da migração do Flyway).
+     */
+    @Bean
+    AdnQueueStore adnQueueStore(AccessStore store) {
+        return new AdnQueueStore(store.dataSource());
+    }
+
+    /** Agenda e lotes da auditoria automática, no mesmo banco de acesso. */
+    @Bean
+    AutomationStore automationStore(AccessStore store) {
+        return new AutomationStore(store.jdbc());
     }
 
     @Bean

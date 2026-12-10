@@ -3,7 +3,6 @@ package com.fiscalaudit.connectors.sieg;
 import com.fiscalaudit.fiscaldocuments.domain.InvalidFiscalXmlException;
 import com.fiscalaudit.fiscaldocuments.xml.CompressedPayloads;
 import com.fiscalaudit.shared.Cnpj;
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -19,6 +18,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -86,7 +89,15 @@ public final class SiegClient {
 
     /** Quantidade de NFS-e com o CNPJ emitente e emissão no intervalo ({@code POST contar-xmls}). */
     public int contarNfse(Cnpj emitente, LocalDate inicio, LocalDate fim) {
-        Map<String, Object> body = periodo(emitente, inicio, fim);
+        return contarNfse(emitente, inicio, fim, false);
+    }
+
+    /**
+     * @param recebidas {@code true} filtra pelo destinatário ({@code CnpjDest}); para NFS-e é o tomador. Conferido
+     *                  em 09/12/2026: {@code CnpjTom} (documentado para CT-e) não retornou NFS-e; {@code CnpjDest} sim.
+     */
+    public int contarNfse(Cnpj empresa, LocalDate inicio, LocalDate fim, boolean recebidas) {
+        Map<String, Object> body = periodo(empresa, inicio, fim, recebidas);
         HttpResponse<byte[]> response = post("contar-xmls", body);
         if (response.statusCode() == 404) {
             return 0;
@@ -105,6 +116,11 @@ public final class SiegClient {
 
     /** Uma página de XMLs de NFS-e ({@code POST baixar-xmls}); vazia quando o SIEG responde 404. */
     public List<byte[]> baixarNfse(Cnpj emitente, LocalDate inicio, LocalDate fim, int take, int skip) {
+        return baixarNfse(emitente, inicio, fim, take, skip, false);
+    }
+
+    /** Como {@link #baixarNfse(Cnpj, LocalDate, LocalDate, int, int)}; {@code recebidas} filtra por {@code CnpjDest}. */
+    public List<byte[]> baixarNfse(Cnpj empresa, LocalDate inicio, LocalDate fim, int take, int skip, boolean recebidas) {
         if (take < 1 || take > TAKE_MAXIMO || skip < 0) {
             throw new IllegalArgumentException("Take entre 1 e 50 e Skip não negativo.");
         }
@@ -112,7 +128,7 @@ public final class SiegClient {
         body.put("TipoXml", TIPO_NFSE);
         body.put("Take", take);
         body.put("Skip", skip);
-        body.putAll(periodo(emitente, inicio, fim));
+        body.putAll(periodo(empresa, inicio, fim, recebidas));
         // Para NFS-e o SIEG recusa hora no filtro: "Certifique-se de apenas passar dia/mês/ano em NFSe" (09/12/2026).
         body.put("DataEmissaoInicio", inicio.toString());
         body.put("DataEmissaoFim", fim.toString());
@@ -139,14 +155,14 @@ public final class SiegClient {
         return decodeXmls(response.body());
     }
 
-    private static Map<String, Object> periodo(Cnpj emitente, LocalDate inicio, LocalDate fim) {
+    private static Map<String, Object> periodo(Cnpj empresa, LocalDate inicio, LocalDate fim, boolean recebidas) {
         if (fim.isBefore(inicio)) {
             throw new IllegalArgumentException("Período invertido.");
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("DataEmissaoInicio", inicio + "T00:00:00.000");
         body.put("DataEmissaoFim", fim + "T23:59:59.999");
-        body.put("CnpjEmit", emitente.value());
+        body.put(recebidas ? "CnpjDest" : "CnpjEmit", empresa.value());
         return body;
     }
 
@@ -196,13 +212,24 @@ public final class SiegClient {
         return jwt;
     }
 
+    /**
+     * O {@code HttpRequest.timeout} do JDK só cobre a chegada dos cabeçalhos; um corpo que para no meio prenderia a
+     * auditoria indefinidamente (visto no ADN em 10/12/2026). Aqui o prazo vale até o último byte.
+     */
     private HttpResponse<byte[]> send(HttpRequest request, String route) {
+        CompletableFuture<HttpResponse<byte[]>> future = http.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
         try {
-            return http.send(request, HttpResponse.BodyHandlers.ofByteArray());
-        } catch (IOException e) {
+            return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            throw new SiegException("O SIEG não entregou a resposta inteira de " + route + " em "
+                    + timeout.toSeconds() + " s.", e);
+        } catch (ExecutionException failure) {
+            Throwable e = failure.getCause();
             throw new SiegException("Falha de comunicação com o SIEG em " + route + ": "
                     + e.getClass().getSimpleName(), e);
         } catch (InterruptedException e) {
+            future.cancel(true);
             Thread.currentThread().interrupt();
             throw new SiegException("Chamada ao SIEG interrompida em " + route + ".", e);
         }

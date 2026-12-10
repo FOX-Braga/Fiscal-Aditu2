@@ -43,8 +43,11 @@ class AccessController {
     private final CompanyAudits audits;
     private static final org.slf4j.Logger CERT_LOG = org.slf4j.LoggerFactory.getLogger("fiscal-audit.certificados");
     private final CompanyCertificates certificates;
+    private final AuditAutomation automation;
 
-    AccessController(AccessStore store, PasswordEncoder passwords, CompanyAudits audits, CompanyCertificates certificates) {
+    AccessController(AccessStore store, PasswordEncoder passwords, CompanyAudits audits, CompanyCertificates certificates,
+                     AuditAutomation automation) {
+        this.automation = automation;
         this.store = store;
         this.passwords = passwords;
         this.audits = audits;
@@ -72,6 +75,60 @@ class AccessController {
     @GetMapping("/companies")
     List<AccessStore.Company> companies(Authentication principal) {
         return store.companies(activeUser(principal));
+    }
+
+    /**
+     * Visão geral da carteira em uma chamada: última execução de cada empresa autorizada e as execuções mais
+     * recentes. Lê somente os relatórios já gravados; nada é consultado nas fontes fiscais.
+     */
+    @GetMapping("/overview")
+    Overview overview(Authentication principal) {
+        List<OverviewCompany> rows = new java.util.ArrayList<>();
+        List<RecentRun> recent = new java.util.ArrayList<>();
+        for (AccessStore.Company company : store.companies(activeUser(principal))) {
+            List<CompanyAudits.Run> history = audits.history(company.id());
+            rows.add(new OverviewCompany(company.id(), company.cnpj(), company.name(),
+                    history.isEmpty() ? null : history.getFirst(), history.size()));
+            history.stream().limit(RECENT_RUNS).forEach(run -> recent.add(new RecentRun(company.id(), run)));
+        }
+        recent.sort(java.util.Comparator.comparing((RecentRun r) -> r.run().startedAt()).reversed());
+        return new Overview(rows, recent.subList(0, Math.min(RECENT_RUNS, recent.size())));
+    }
+
+    /** Agenda, lote em andamento, últimos lotes e empresas do último lote que precisam de atenção. */
+    @GetMapping("/admin/automation")
+    AuditAutomation.State automation(Authentication principal) {
+        requireAdministrator(principal);
+        return automation.state();
+    }
+
+    @PutMapping("/admin/automation/schedule")
+    AutomationSchedule saveAutomationSchedule(Authentication principal, @Valid @RequestBody ScheduleForm form) {
+        UUID admin = requireAdministrator(principal);
+        return automation.saveSchedule(new AuditAutomation.ScheduleRequest(form.enabled(), form.intervalDays(), form.runTime(),
+                form.startDate(), form.monthOffset(), form.papel(), form.base()), admin);
+    }
+
+    @PostMapping("/admin/automation/run")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    BatchStarted runAutomation(Authentication principal, @Valid @RequestBody AuditRequest request) {
+        UUID admin = requireAdministrator(principal);
+        return new BatchStarted(automation.runNow(YearMonth.parse(request.month()),
+                request.papel() == null ? "AMBAS" : request.papel(),
+                request.base() == null ? "COMPETENCIA" : request.base(), admin));
+    }
+
+    @PostMapping("/admin/automation/batches/{batch}/cancel")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    void cancelAutomation(Authentication principal, @PathVariable UUID batch) {
+        requireAdministrator(principal);
+        if (!automation.cancel(batch)) throw new ResponseStatusException(HttpStatus.CONFLICT, "Este lote não está em andamento.");
+    }
+
+    @GetMapping("/admin/automation/batches/{batch}")
+    List<AutomationStore.Item> automationItems(Authentication principal, @PathVariable UUID batch) {
+        requireAdministrator(principal);
+        return automation.items(batch);
     }
 
     /** Certificados A1 do escritório (PJ e PF), usados por procuração em todas as empresas. */
@@ -126,6 +183,18 @@ class AccessController {
                 .contentType(MediaType.APPLICATION_PDF).body(pdf);
     }
 
+    @GetMapping(value = "/companies/{id}/audits/{run}/relatorio-nacional.pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+    org.springframework.http.ResponseEntity<byte[]> companyNationalReport(Authentication principal, @PathVariable UUID id, @PathVariable UUID run) {
+        var company = company(principal, id);
+        byte[] pdf = audits.nationalPdf(company, run);
+        String file = "relatorio-nfse-nacional-" + company.cnpj() + "-" + run.toString().substring(0, 8) + ".pdf";
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        org.springframework.http.ContentDisposition.attachment().filename(file).build().toString())
+                .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "no-store")
+                .contentType(MediaType.APPLICATION_PDF).body(pdf);
+    }
+
     @PostMapping("/companies/{id}/audit")
     @ResponseStatus(HttpStatus.ACCEPTED)
     CompanyAudits.Run startCompanyAudit(Authentication principal, @PathVariable UUID id, @Valid @RequestBody AuditRequest request) {
@@ -134,7 +203,9 @@ class AccessController {
         if (month.isAfter(YearMonth.now(ZoneId.of("America/Sao_Paulo")))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        return audits.start(company, month);
+        String papel = request.papel() == null ? "EMITIDAS" : request.papel();
+        List<String> papeis = "AMBAS".equals(papel) ? List.of("EMITIDAS", "RECEBIDAS") : List.of(papel);
+        return audits.start(company, month, papeis, request.base() == null ? "COMPETENCIA" : request.base());
     }
 
     private AccessStore.Company company(Authentication principal, UUID id) {
@@ -235,13 +306,30 @@ class AccessController {
         return subject;
     }
 
+    private static final int RECENT_RUNS = 12;
+
+    record Overview(List<OverviewCompany> companies, List<RecentRun> recent) {}
+    record OverviewCompany(UUID id, String cnpj, String name, CompanyAudits.Run latest, int audits) {}
+    record RecentRun(UUID companyId, CompanyAudits.Run run) {}
     record Session(UUID id, boolean active, boolean administrator, String userName, String csrfHeader, String csrfParameter, String csrfToken) {}
     record LoginForm(String csrfParameter, String csrfToken) {}
-    record AuditRequest(@NotBlank @Pattern(regexp = "[1-9][0-9]{3}-(0[1-9]|1[0-2])") String month) {}
+    /** {@code papel}: EMITIDAS (padrão), RECEBIDAS ou AMBAS; {@code base}: COMPETENCIA (padrão, como o portal) ou EMISSAO. */
+    record AuditRequest(@NotBlank @Pattern(regexp = "[1-9][0-9]{3}-(0[1-9]|1[0-2])") String month,
+                        @Pattern(regexp = "EMITIDAS|RECEBIDAS|AMBAS") String papel,
+                        @Pattern(regexp = "COMPETENCIA|EMISSAO") String base) {}
     record Directory(List<AccessStore.User> users, List<AccessStore.Company> companies, List<AccessStore.Grant> grants) {}
     record NewUser(@NotNull UUID subject, @NotBlank @Size(max = 120) String name) {}
     record NewCredential(@NotBlank @Pattern(regexp = "[a-zA-Z0-9._-]{3,64}") String username,
                          @NotBlank @Size(max = 120) String name,
                          @NotBlank @Size(min = 12, max = 128) String password) {}
+    /** Agenda: a cada 1 a 90 dias, às HH:mm; primeira data opcional; mês anterior (1) ou atual (0). */
+    record ScheduleForm(boolean enabled,
+                        @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(90) int intervalDays,
+                        @NotBlank @Pattern(regexp = "([01][0-9]|2[0-3]):[0-5][0-9]") String runTime,
+                        @Pattern(regexp = "[1-9][0-9]{3}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])") String startDate,
+                        @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(1) int monthOffset,
+                        @NotBlank @Pattern(regexp = "EMITIDAS|RECEBIDAS|AMBAS") String papel,
+                        @NotBlank @Pattern(regexp = "COMPETENCIA|EMISSAO") String base) {}
+    record BatchStarted(UUID id) {}
     record NewCompany(@NotBlank @Size(max = 32) String cnpj, @NotBlank @Size(max = 160) String name) {}
 }

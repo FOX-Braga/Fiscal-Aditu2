@@ -16,6 +16,8 @@ import java.util.Set;
  * @param ultimoNsu           maior NSU recebido
  * @param naoInterpretados    itens do tipo NFSE cujo XML não pôde ser lido
  * @param tipoConsulta        forma de autorização informada pelo ADN ({@code CnpjBase}, {@code Procuracao}...)
+ * @param nsuInicial          NSU de onde a leitura desta execução partiu (0 = fila inteira)
+ * @param documentosDaBase    documentos guardados de leituras anteriores usados nesta execução
  */
 public record AdnInventory(
         boolean completo,
@@ -26,7 +28,16 @@ public record AdnInventory(
         int documentosLidos,
         long ultimoNsu,
         List<String> naoInterpretados,
-        String tipoConsulta) {
+        String tipoConsulta,
+        long nsuInicial,
+        int documentosDaBase) {
+
+    /** Leitura sem base guardada (fila inteira desde o NSU 0). */
+    public AdnInventory(boolean completo, String motivoIncompleto, List<NfseDocument> notas, Set<String> chavesCanceladas,
+            int paginas, int documentosLidos, long ultimoNsu, List<String> naoInterpretados, String tipoConsulta) {
+        this(completo, motivoIncompleto, notas, chavesCanceladas, paginas, documentosLidos, ultimoNsu, naoInterpretados,
+                tipoConsulta, 0, 0);
+    }
 
     public AdnInventory {
         notas = List.copyOf(notas);

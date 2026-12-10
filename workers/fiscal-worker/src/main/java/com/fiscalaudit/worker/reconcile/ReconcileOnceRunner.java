@@ -6,6 +6,7 @@ import com.fiscalaudit.connectors.adn.WindowsCertificateStore;
 import com.fiscalaudit.connectors.sieg.SiegClient;
 import com.fiscalaudit.connectors.sieg.SiegInventoryReader;
 import com.fiscalaudit.fiscaldocuments.xml.CompressedPayloads;
+import com.fiscalaudit.fiscaldocuments.domain.NfseScope;
 import com.fiscalaudit.fiscaldocuments.xml.NfseNacionalParser;
 import com.fiscalaudit.reconciliation.domain.ReconciliationResult;
 import com.fiscalaudit.shared.Cnpj;
@@ -55,6 +56,8 @@ class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
         this.env = env;
     }
 
+    private NfseScope escopo = NfseScope.EMITIDAS_POR_EMISSAO;
+
     @Override
     public void run(ApplicationArguments args) {
         requireTrue("FA_EXTERNAL_CALLS_ENABLED");
@@ -67,6 +70,7 @@ class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
         YearMonth mes = YearMonth.parse(required("fa.reconcile.month"));
         ZoneId zona = ZoneId.of(env.getProperty("FA_OFFICE_TIMEZONE", "America/Sao_Paulo"));
         Path saida = Path.of(required("fa.reconcile.output-dir"));
+        escopo = NfseScope.of(env.getProperty("fa.reconcile.papel", "EMITIDAS"), env.getProperty("fa.reconcile.base", "EMISSAO"));
         CompressedPayloads payloads = CompressedPayloads.defaults();
         NfseNacionalParser parser = new NfseNacionalParser();
 
@@ -92,6 +96,18 @@ class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
                 Duration.ofSeconds(120), d -> Thread.sleep(d.toMillis()), Instant::now, payloads);
         SiegInventoryReader siegReader = new SiegInventoryReader(siegClient, parser);
 
+        // Leitura incremental (ADR-016): a API exporta o que já guardou e o cursor; o que chegar de novo vai para
+        // adn-novos.jsonl, que a API grava antes de avançar o cursor.
+        String basePath = env.getProperty("fa.reconcile.adn-base", "");
+        AdnInventoryReader.Base guardados = AdnQueueFiles.readBase(basePath.isBlank() ? null : Path.of(basePath), payloads);
+        String novosPath = env.getProperty("fa.reconcile.adn-novos", "");
+        AdnQueueFiles.Novos novos = novosPath.isBlank() ? null : new AdnQueueFiles.Novos(Path.of(novosPath));
+        AdnInventoryReader.Destino destino = novos == null ? AdnInventoryReader.Destino.NENHUM : novos;
+        if (guardados.ultimoNsu() > 0) {
+            LOG.info("ADN: {} documento(s) guardado(s); a fila continua do NSU {}.", guardados.documentos().size(),
+                    guardados.ultimoNsu());
+        }
+
         MonthlyReconciliation reconciliation = new MonthlyReconciliation(
                 (c, m, z) -> {
                     com.fiscalaudit.connectors.adn.AdnInventory last = null;
@@ -107,10 +123,11 @@ class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
                             var reader = new AdnInventoryReader(new AdnDistributionClient(adnBase, adnHttp,
                                     Duration.ofSeconds(60), payloads), parser, d -> Thread.sleep(d.toMillis()),
                                     Duration.ofMillis(500), maxPages);
-                            last = reader.read(c, m, z, 0);
+                            last = reader.read(c, m, z, escopo, guardados, destino);
                         } catch (RuntimeException e) {
                             last = new com.fiscalaudit.connectors.adn.AdnInventory(false, label + ": " + e.getMessage(),
-                                    List.of(), java.util.Set.of(), 0, 0, 0, List.of(), null);
+                                    List.of(), java.util.Set.of(), 0, 0, guardados.ultimoNsu(), List.of(), null,
+                                    guardados.ultimoNsu(), 0);
                         }
                         // Recusa logo na primeira página (sem procuração para este CNPJ): tenta o próximo certificado.
                         if (last.completo() || last.documentosLidos() > 0) {
@@ -124,18 +141,23 @@ class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
                 new MonthlyReconciliation.SiegSource() {
                     @Override
                     public com.fiscalaudit.connectors.sieg.SiegInventory read(Cnpj c, YearMonth m, ZoneId z) {
-                        LOG.info("SIEG: contando e baixando NFS-e de {} em {} ...", c.formatted(), m);
-                        return siegReader.read(c, m, z);
+                        LOG.info("SIEG: contando e baixando NFS-e {} de {} em {} ...", escopo.descricao(), c.formatted(), m);
+                        return siegReader.read(c, m, z, escopo, java.time.LocalDate.now(z));
                     }
 
                     @Override
                     public List<byte[]> byKey(String chave) {
                         return siegClient.baixarNfsePorChave(chave);
                     }
-                }, parser, 20);
+                }, parser, 20).comRotulo(escopo.descricao() + ", mês");
 
         Instant inicio = Instant.now();
-        MonthlyReconciliation.Outcome outcome = reconciliation.run(empresa, mes, zona);
+        MonthlyReconciliation.Outcome outcome;
+        try {
+            outcome = reconciliation.run(empresa, mes, zona);
+        } finally {
+            if (novos != null) novos.close();
+        }
         Instant fim = Instant.now();
 
         Path arquivo = write(saida, empresa, mes, inicio, fim, outcome);
@@ -153,12 +175,15 @@ class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
             MonthlyReconciliation.Outcome o) {
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("execucao", Map.of("inicio", inicio.toString(), "fim", fim.toString(),
-                "empresa", empresa.formatted(), "mes", mes.toString(), "modo", "somente leitura, somente aviso"));
+                "empresa", empresa.formatted(), "mes", mes.toString(), "modo", "somente leitura, somente aviso",
+                "papel", escopo.papel().name(), "base", escopo.base().name()));
         Map<String, Object> adn = new LinkedHashMap<>();
         adn.put("completo", o.adn().completo());
         adn.put("motivoIncompleto", o.adn().motivoIncompleto());
         adn.put("tipoConsulta", o.adn().tipoConsulta());
         adn.put("certificadoUsado", certificadoUsado);
+        adn.put("nsuInicial", o.adn().nsuInicial());
+        adn.put("documentosDaBase", o.adn().documentosDaBase());
         adn.put("paginas", o.adn().paginas());
         adn.put("documentosLidos", o.adn().documentosLidos());
         adn.put("ultimoNsu", o.adn().ultimoNsu());
@@ -183,9 +208,10 @@ class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
         report.put("confirmacoesPorChave", o.confirmacoes());
         report.put("avisos", o.avisos());
         report.put("notas", AuditNotes.rows(o, ZoneId.of(env.getProperty("FA_OFFICE_TIMEZONE", "America/Sao_Paulo"))));
+        report.put("relatorioNacional", PortalReport.of(o.adn().notas(), o.adn().chavesCanceladas()));
         try {
             Files.createDirectories(dir);
-            Path file = dir.resolve("conciliacao-" + empresa.value() + "-" + mes + "-"
+            Path file = dir.resolve("conciliacao-" + empresa.value() + "-" + mes + "-" + escopo.papel().name().toLowerCase(java.util.Locale.ROOT) + "-"
                     + DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault()).format(fim)
                     + ".json");
             JsonMapper.builder().enable(SerializationFeature.INDENT_OUTPUT).build().writeValue(file.toFile(), report);
@@ -195,13 +221,15 @@ class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
         }
     }
 
-    private static void print(Cnpj empresa, YearMonth mes, MonthlyReconciliation.Outcome o, Path arquivo) {
+    private void print(Cnpj empresa, YearMonth mes, MonthlyReconciliation.Outcome o, Path arquivo) {
         ReconciliationResult r = o.resultado();
         StringBuilder out = new StringBuilder(System.lineSeparator())
-                .append("==== Conciliação NFS-e emitidas: ").append(empresa.formatted()).append(" | ").append(mes)
+                .append("==== Conciliação NFS-e ").append(escopo.descricao()).append(": ").append(empresa.formatted()).append(" | ").append(mes)
                 .append(" ====").append(System.lineSeparator())
                 .append("Ambiente Nacional: ").append(o.adn().notas().size()).append(" NFS-e no mês; fila lida até NSU ")
-                .append(o.adn().ultimoNsu()).append(" em ").append(o.adn().paginas()).append(" página(s); ")
+                .append(o.adn().ultimoNsu()).append(" em ").append(o.adn().paginas()).append(" página(s)")
+                .append(o.adn().nsuInicial() > 0 ? " a partir do NSU " + o.adn().nsuInicial() + " (" + o.adn().documentosDaBase()
+                        + " documento(s) guardado(s))" : "").append("; ")
                 .append(o.adn().completo() ? "completo" : "INCOMPLETO: " + o.adn().motivoIncompleto())
                 .append(System.lineSeparator())
                 .append("SIEG: contagem ").append(o.sieg().contagemInformada()).append(", recebidos ")

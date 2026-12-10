@@ -16,7 +16,15 @@ export const sessionSchema = z.object({
 });
 export type Session = z.infer<typeof sessionSchema>;
 
-export const certificateSchema = z.object({ subject: z.string(), thumbprint: z.string(), expiresAt: z.string() });
+/** Cadastros do escritório (somente administradores): usuários, empresas e vínculos. */
+export const directorySchema = z.object({
+  users: z.array(z.object({ id: z.uuid(), name: z.string(), administrator: z.boolean() })),
+  companies: z.array(company),
+  grants: z.array(z.object({ userId: z.uuid(), companyId: z.uuid() })),
+});
+export type Directory = z.infer<typeof directorySchema>;
+
+export const certificateSchema =z.object({ subject: z.string(), thumbprint: z.string(), expiresAt: z.string() });
 export const officeCertificatesSchema = z.object({
   configured: z.boolean(), pj: certificateSchema.nullable(), pf: certificateSchema.nullable(),
 });
@@ -44,9 +52,49 @@ export const runSchema = z.object({
     adnValue: decimal.nullable().optional(), siegValue: decimal.nullable().optional(),
   }).nullable(),
   startedAt: z.string(), finishedAt: z.string().nullable(), message: z.string().nullable(),
+  papel: z.enum(['EMITIDAS', 'RECEBIDAS']).nullable().optional(),
+  base: z.enum(['COMPETENCIA', 'EMISSAO']).nullable().optional(),
 });
 export type AuditRun = z.infer<typeof runSchema>;
 export const auditStateSchema = z.object({ available: z.boolean(), reason: z.string().nullable(), run: runSchema.nullable() });
+
+/** Visão geral da carteira em uma chamada: última execução de cada empresa e as execuções mais recentes. */
+export const overviewSchema = z.object({
+  companies: z.array(company.extend({ latest: runSchema.nullable(), audits: z.number().int() })),
+  recent: z.array(z.object({ companyId: z.uuid(), run: runSchema })),
+});
+export type Overview = z.infer<typeof overviewSchema>;
+export type OverviewCompany = Overview['companies'][number];
+
+/** Tom semântico de cada situação de execução (mesmas cores em todas as telas). */
+export const auditTone: Record<AuditStatus, 'matched' | 'missing' | 'review' | 'brand' | 'neutral'> = {
+  EM_EXECUCAO: 'brand', CONCLUIDA: 'matched', CONCLUIDA_COM_AVISOS: 'review', INCONCLUSIVA: 'review',
+  FALHOU: 'missing', TEMPO_ESGOTADO: 'missing',
+};
+
+/** Pendências da execução: notas que faltam no SIEG, divergentes ou só no SIEG. */
+export const pendingOf = (run: AuditRun | null | undefined) =>
+  run?.summary ? run.summary.missing + run.summary.divergent + run.summary.onlySieg : 0;
+
+/** Busca por nome (sem acento, sem caixa) ou pelos dígitos do CNPJ, com ou sem máscara. */
+export function matchesCompany(item: Pick<Company, 'name' | 'cnpj'>, term: string): boolean {
+  const query = fold(term.trim());
+  if (!query) return true;
+  const digits = term.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  return fold(item.name).includes(query) || (digits.length >= 2 && /\d/.test(digits) && item.cnpj.includes(digits));
+}
+const fold = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+/** "há 5 min", "há 3 h", "ontem", "há 4 dias" — para listas de atividade recente. */
+export function timeAgo(iso: string, now: number): string {
+  const minutes = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000));
+  if (minutes < 1) return 'agora';
+  if (minutes < 60) return `há ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `há ${hours} h`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? 'ontem' : `há ${days} dias`;
+}
 
 export const noteSituation = {
   CONFERE: 'Confere', FALTA_NO_SIEG: 'Falta no SIEG', CANCELADA_FORA_DO_SIEG: 'Cancelada (fora do SIEG)',
@@ -56,7 +104,7 @@ export type NoteSituation = keyof typeof noteSituation;
 
 export const noteSchema = z.object({
   chave: z.string(), numero: z.string().nullable(), emissao: z.string(), valorServico: z.string().nullable(),
-  valorLiquido: z.string().nullable(), tomador: z.string().nullable(), canceladaNoAdn: z.boolean(),
+  valorLiquido: z.string().nullable(), tomador: z.string().nullable(), prestador: z.string().nullable().optional(), canceladaNoAdn: z.boolean(),
   situacao: z.enum(Object.keys(noteSituation) as NoteSituation[]), detalhes: z.array(z.string()),
   confirmacaoPorChave: z.string().nullable(),
 });
@@ -73,12 +121,23 @@ export const totalsSchema = z.object({
 export type Totals = z.infer<typeof totalsSchema>;
 
 export const sourceSchema = z.object({ completo: z.boolean(), motivoIncompleto: z.string().nullable() }).loose();
+const nationalMoney = z.object(Object.fromEntries(['vServ', 'vTotalRet', 'descontos', 'vLiq'].map((k) => [k, decimal])) as Record<'vServ' | 'vTotalRet' | 'descontos' | 'vLiq', typeof decimal>);
+export const nationalReportSchema = z.object({
+  resumo: z.object({
+    quantidade: z.number().int(), quantidadeValidas: z.number().int(), quantidadeCanceladas: z.number().int(),
+    totais: nationalMoney,
+    retencoes: z.record(z.string(), decimal), impostos: z.record(z.string(), decimal),
+  }),
+});
+export type NationalReport = z.infer<typeof nationalReportSchema>;
+
 export const detailSchema = z.object({
   execucao: runSchema,
   ambienteNacional: sourceSchema.optional(), sieg: sourceSchema.optional(),
   totais: totalsSchema.optional(),
   resultado: z.object({ status: z.string().optional(), motivosInconclusiva: z.array(z.string()).optional() }).optional(),
   avisos: z.array(z.string()).optional(), notas: z.array(noteSchema).optional(),
+  relatorioNacional: nationalReportSchema.optional(),
 });
 export type AuditDetail = z.infer<typeof detailSchema>;
 
@@ -105,6 +164,15 @@ export async function read<T>(path: string, schema: z.ZodType<T>) {
 
 export const auditPath = (companyId: string, run: string) => `/companies/${companyId}/audits/${run}`;
 export const pdfHref = (companyId: string, run: string) => `${base}${auditPath(companyId, run)}/relatorio.pdf`;
+
+/** Relatório de NFSe no formato do Portal Nacional, montado com os XMLs do ADN da execução. */
+export const nationalReportHref = (companyId: string, run: string) => `${base}${auditPath(companyId, run)}/relatorio-nacional.pdf`;
+
+/** Execuções antigas não têm escopo gravado: eram emitidas por data de emissão. */
+export const scopeLabel = (run: Pick<AuditRun, 'papel' | 'base'>) =>
+  `${run.papel === 'RECEBIDAS' ? 'Recebidas' : 'Emitidas'} · por ${run.base === 'COMPETENCIA' ? 'competência' : 'data de emissão'}`;
+/** Só execuções com escopo gravado têm os dados do relatório nacional. */
+export const hasNationalReport = (run: Pick<AuditRun, 'papel'>) => run.papel !== null && run.papel !== undefined;
 
 export const fieldClass = 'w-full rounded-md border border-rule bg-surface px-3 py-2 text-sm';
 export const monthLabel = (month: string) => month.split('-').reverse().join('/');

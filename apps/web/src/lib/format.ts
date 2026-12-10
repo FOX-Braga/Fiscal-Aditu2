@@ -57,9 +57,9 @@ export function formatCompetence(competence: string): string {
   return monthYear.format(new Date(Date.UTC(year, month - 1, 1)));
 }
 
-/** Agrupa a chave de 50 dígitos em blocos de 5 para leitura e conferência. */
+/** Agrupa a chave de 50 posições (dígitos ou, no leiaute 1.02, letras) em blocos de 5 para leitura. */
 export function formatAccessKey(key: string): string {
-  return key.replace(/(\d{5})(?=\d)/g, '$1 ');
+  return key.replace(/([0-9A-Z]{5})(?=[0-9A-Z])/g, '$1 ');
 }
 
 export function shortHash(sha256: string): string {

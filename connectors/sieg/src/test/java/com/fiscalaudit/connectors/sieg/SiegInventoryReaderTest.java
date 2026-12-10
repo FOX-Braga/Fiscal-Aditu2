@@ -100,6 +100,47 @@ class SiegInventoryReaderTest {
                 }, () -> now, CompressedPayloads.defaults());
     }
 
+    static byte[] recebida(int seq, String prestador, String tomador, String dhEmi, String competencia) {
+        return ("""
+                <NFSe versao="1.00" xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS%050d">\
+                <nNFSe>%d</nNFSe><cStat>100</cStat><valores><vLiq>90.00</vLiq></valores>\
+                <DPS versao="1.00"><infDPS Id="D"><dhEmi>%s</dhEmi><dCompet>%s</dCompet>\
+                <prest><CNPJ>%s</CNPJ></prest><toma><CNPJ>%s</CNPJ></toma>\
+                <valores><vServPrest><vServ>100.00</vServ></vServPrest></valores>\
+                </infDPS></DPS></infNFSe></NFSe>""").formatted(seq, seq, dhEmi, competencia, prestador, tomador)
+                .getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void recebidasPorCompetenciaFiltramPeloDestinatarioEJanelaDoMesSeguinte() throws IOException {
+        String outro = "44555666000110";
+        List<byte[]> xmls = List.of(
+                recebida(1, outro, EMPRESA.value(), "2026-10-05T10:00:00-03:00", "2026-10-01"),
+                recebida(2, outro, EMPRESA.value(), "2026-11-03T10:00:00-03:00", "2026-10-01"),
+                recebida(3, outro, EMPRESA.value(), "2026-11-20T10:00:00-03:00", "2026-11-01"),
+                recebida(4, EMPRESA.value(), outro, "2026-10-08T10:00:00-03:00", "2026-10-01"));
+        SiegClient client = start(exchange -> switch (route(exchange)) {
+            case "contar-xmls" -> new Response(200, "{\"NFSe\":4}");
+            case "baixar-xmls" -> new Response(200, "\"" + zipBase64(xmls) + "\"");
+            default -> new Response(500, "");
+        });
+
+        SiegInventory inventory = new SiegInventoryReader(client, new NfseNacionalParser()).read(EMPRESA, OUTUBRO, SP,
+                new com.fiscalaudit.fiscaldocuments.domain.NfseScope(
+                        com.fiscalaudit.fiscaldocuments.domain.NfseScope.Papel.RECEBIDAS,
+                        com.fiscalaudit.fiscaldocuments.domain.NfseScope.Base.COMPETENCIA),
+                LocalDate.of(2026, 12, 9));
+
+        assertThat(inventory.completo()).isTrue();
+        assertThat(inventory.notas()).extracting(n -> n.numero()).containsExactly("1", "2");
+        assertThat(inventory.foraDoEscopo()).hasSize(2)
+                .anySatisfy(f -> assertThat(f).contains("tomadora"))
+                .anySatisfy(f -> assertThat(f).contains("fora do mês"));
+        assertThat(requests).filteredOn(r -> r.contains("xmls")).allSatisfy(r -> assertThat(r)
+                .contains("\"CnpjDest\":\"11222333000181\"").doesNotContain("CnpjEmit")
+                .contains("\"DataEmissaoFim\":\"2026-11-30"));
+    }
+
     record Response(int status, String body) {
     }
 
@@ -238,6 +279,34 @@ class SiegInventoryReaderTest {
 
         assertThatThrownBy(() -> client.contarNfse(EMPRESA, LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31)))
                 .isInstanceOf(SiegException.class).hasMessageContaining("Total");
+    }
+
+    @Test
+    void respostaQueParaNoMeioEstouraOPrazoEmVezDePrenderAAuditoria() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(200, 1000);
+            exchange.getResponseBody().write("{\"Data\":".getBytes(StandardCharsets.UTF_8));
+            exchange.getResponseBody().flush();
+            try {
+                Thread.sleep(Duration.ofSeconds(30));
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            exchange.close();
+        });
+        server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
+        server.start();
+        SiegClient client = new SiegClient(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1"),
+                "chave-ficticia", HTTP11, Duration.ofSeconds(1), d -> { }, () -> now, CompressedPayloads.defaults());
+        long inicio = System.nanoTime();
+
+        assertThatThrownBy(() -> client.contarNfse(Cnpj.of("11222333000181"), LocalDate.of(2026, 11, 1),
+                LocalDate.of(2026, 11, 30), false))
+                .isInstanceOf(SiegException.class)
+                .hasMessageContaining("não entregou a resposta inteira de create-jwt");
+        assertThat(Duration.ofNanos(System.nanoTime() - inicio)).isLessThan(Duration.ofSeconds(10));
     }
 
     @Test

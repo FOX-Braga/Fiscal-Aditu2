@@ -66,6 +66,13 @@ final class MonthlyReconciliation {
     private final SiegSource sieg;
     private final NfseNacionalParser parser;
     private final int maxConfirmations;
+    /** Texto do escopo nas mensagens, por exemplo "emitidas em" ou "recebidas com competência em". */
+    private String rotulo = "emitidas em";
+
+    MonthlyReconciliation comRotulo(String rotulo) {
+        this.rotulo = Objects.requireNonNull(rotulo, "rotulo");
+        return this;
+    }
 
     MonthlyReconciliation(AdnSource adn, SiegSource sieg, NfseNacionalParser parser, int maxConfirmations) {
         this.adn = Objects.requireNonNull(adn, "adn");
@@ -171,7 +178,7 @@ final class MonthlyReconciliation {
         }
     }
 
-    private static List<String> avisos(ReconciliationResult r, Map<String, Confirmation> confirmacoes,
+    private List<String> avisos(ReconciliationResult r, Map<String, Confirmation> confirmacoes,
             Map<String, NfseDocument> porChave, YearMonth mes, ZoneId zona) {
         List<String> avisos = new ArrayList<>();
         String periodo = mes.getMonth().getDisplayName(TextStyle.FULL, PT_BR) + "/" + mes.getYear();
@@ -208,7 +215,7 @@ final class MonthlyReconciliation {
             }
         }
         if (r.semPendencias()) {
-            avisos.add("OK: as " + r.totalReferencia() + " NFS-e emitidas em " + periodo
+            avisos.add("OK: as " + r.totalReferencia() + " NFS-e " + rotulo + " " + periodo
                     + " no Ambiente Nacional estão no SIEG, com os mesmos dados.");
         }
         return avisos;

@@ -3,6 +3,8 @@ package com.fiscalaudit.api.access;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -102,6 +104,9 @@ class IdentitySecurityTest {
     @MockitoBean
     private CompanyCertificates certificates;
 
+    @MockitoBean
+    private AuditAutomation automation;
+
     @BeforeEach
     void cadastro() {
         when(store.hasUser(ADMIN)).thenReturn(true);
@@ -110,6 +115,47 @@ class IdentitySecurityTest {
         when(store.isAdministrator(ADMIN)).thenReturn(true);
         when(store.companies(OPERATOR)).thenReturn(List.of(COMPANY_A));
         when(store.addCompany(anyString(), anyString())).thenReturn(true);
+    }
+
+    @Test
+    void automacaoDaCarteiraESomenteDoAdministradorEExigeCsrf() throws Exception {
+        String agenda = """
+                {"enabled":true,"intervalDays":7,"runTime":"06:00","startDate":null,"monthOffset":1,"papel":"AMBAS","base":"COMPETENCIA"}""";
+        UUID batch = UUID.randomUUID();
+        when(automation.state()).thenReturn(new AuditAutomation.State(false, AutomationSchedule.defaults(), null, null, false,
+                null, List.of(), List.of()));
+        when(automation.saveSchedule(any(), any())).thenReturn(AutomationSchedule.defaults());
+        when(automation.runNow(any(), anyString(), anyString(), any())).thenReturn(batch);
+
+        mvc.perform(get("/api/v1/access/admin/automation")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/access/admin/automation").with(as(OPERATOR))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/access/admin/automation").with(as(STRANGER))).andExpect(status().isForbidden());
+        mvc.perform(put("/api/v1/access/admin/automation/schedule").with(as(OPERATOR)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(agenda)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/access/admin/automation/run").with(as(OPERATOR)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"month\":\"2026-11\"}")).andExpect(status().isForbidden());
+        mvc.perform(put("/api/v1/access/admin/automation/schedule").with(as(ADMIN))
+                .contentType(MediaType.APPLICATION_JSON).content(agenda)).andExpect(status().isForbidden());
+        verify(automation, never()).saveSchedule(any(), any());
+        verify(automation, never()).runNow(any(), anyString(), anyString(), any());
+
+        mvc.perform(get("/api/v1/access/admin/automation").with(as(ADMIN)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.schedule.intervalDays").value(7));
+        mvc.perform(put("/api/v1/access/admin/automation/schedule").with(as(ADMIN)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(agenda)).andExpect(status().isOk());
+        verify(automation).saveSchedule(argThat(r -> r.enabled() && r.intervalDays() == 7 && "06:00".equals(r.runTime())), eq(ADMIN));
+        mvc.perform(put("/api/v1/access/admin/automation/schedule").with(as(ADMIN)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(agenda.replace("\"intervalDays\":7", "\"intervalDays\":0")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/v1/access/admin/automation/schedule").with(as(ADMIN)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content(agenda.replace("06:00", "25:00")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/v1/access/admin/automation/run").with(as(ADMIN)).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"month\":\"2026-11\"}"))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.id").value(batch.toString()));
+        verify(automation).runNow(YearMonth.of(2026, 11), "AMBAS", "COMPETENCIA", ADMIN);
+        mvc.perform(post("/api/v1/access/admin/automation/batches/" + batch + "/cancel").with(as(ADMIN)).with(csrf()))
+                .andExpect(status().isConflict());
     }
 
     private static OidcLoginRequestPostProcessor as(UUID subject) {
@@ -183,6 +229,27 @@ class IdentitySecurityTest {
     }
 
     @Test
+    void visaoGeralTrazSomenteEmpresasVinculadasComAUltimaAuditoria() throws Exception {
+        UUID older = UUID.fromString("00000000-0000-4000-8000-0000000000a1");
+        UUID newer = UUID.fromString("00000000-0000-4000-8000-0000000000a2");
+        when(audits.history(COMPANY_A.id())).thenReturn(List.of(
+                new CompanyAudits.Run(newer, "2026-10", "CONCLUIDA", null, "2026-12-10T12:00:00Z", "2026-12-10T12:02:00Z", null),
+                new CompanyAudits.Run(older, "2026-09", "INCONCLUSIVA", null, "2026-12-09T12:00:00Z", "2026-12-09T12:02:00Z", "ADN")));
+
+        mvc.perform(get("/api/v1/access/overview").with(as(OPERATOR)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.companies.length()").value(1))
+                .andExpect(jsonPath("$.companies[0].cnpj").value("11222333000181"))
+                .andExpect(jsonPath("$.companies[0].latest.id").value(newer.toString()))
+                .andExpect(jsonPath("$.companies[0].audits").value(2))
+                .andExpect(jsonPath("$.recent[0].run.id").value(newer.toString()))
+                .andExpect(jsonPath("$.recent[1].companyId").value(COMPANY_A.id().toString()));
+        mvc.perform(get("/api/v1/access/overview").with(as(STRANGER))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/access/overview")).andExpect(status().isUnauthorized());
+        verify(audits, never()).history(argThat(id -> !id.equals(COMPANY_A.id())));
+    }
+
+    @Test
     void operadorVeSomenteAsEmpresasVinculadas() throws Exception {
         mvc.perform(get("/api/v1/access/companies").with(as(OPERATOR)))
                 .andExpect(status().isOk())
@@ -199,8 +266,17 @@ class IdentitySecurityTest {
         mvc.perform(post("/api/v1/access/companies/" + UUID.randomUUID() + "/audit")
                         .with(as(OPERATOR)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isNotFound());
-        verify(audits, never()).start(any(), any());
-        when(audits.start(COMPANY_A, YearMonth.of(2025, 10)))
+        verify(audits, never()).start(any(), any(), any(), any());
+        mvc.perform(post(url).with(as(OPERATOR)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"month\":\"2025-10\",\"papel\":\"VENDAS\"}"))
+                .andExpect(status().isBadRequest());
+        when(audits.start(COMPANY_A, YearMonth.of(2025, 10), java.util.List.of("EMITIDAS", "RECEBIDAS"), "EMISSAO"))
+                .thenReturn(new CompanyAudits.Run(UUID.randomUUID(), "2025-10", "EM_EXECUCAO", null, "2025-11-01T00:00:00Z",
+                        null, null, "EMITIDAS", "EMISSAO"));
+        mvc.perform(post(url).with(as(OPERATOR)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"month\":\"2025-10\",\"papel\":\"AMBAS\",\"base\":\"EMISSAO\"}"))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.papel").value("EMITIDAS"));
+        when(audits.start(COMPANY_A, YearMonth.of(2025, 10), java.util.List.of("EMITIDAS"), "COMPETENCIA"))
                 .thenReturn(new CompanyAudits.Run(UUID.randomUUID(), "2025-10", "EM_EXECUCAO", null, "2025-11-01T00:00:00Z", null, null));
         mvc.perform(post(url).with(as(OPERATOR)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("EM_EXECUCAO"));

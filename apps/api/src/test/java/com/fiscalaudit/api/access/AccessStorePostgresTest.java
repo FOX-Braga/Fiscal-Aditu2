@@ -26,7 +26,7 @@ class AccessStorePostgresTest {
                 System.getenv("FA_ACCESS_TEST_DB_PASSWORD"),
                 administrator, Optional.empty());
         var controller = new AccessController(store, mock(PasswordEncoder.class), mock(CompanyAudits.class),
-                mock(CompanyCertificates.class));
+                mock(CompanyCertificates.class), mock(AuditAutomation.class));
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
         Authentication admin = principal(administrator);

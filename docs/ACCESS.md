@@ -1,6 +1,15 @@
 # Login e administração de CNPJs
 
-O modo autenticado abre em `http://127.0.0.1:5174/`. Após o login, a aplicação mostra o painel de conciliação e as empresas autorizadas. Na página inicial, administradores podem cadastrar logins locais, cadastrar CNPJs e conceder ou revogar acesso por empresa. As contas já existentes no Keycloak entram pelo link **Entrar com conta do escritório**.
+O modo autenticado abre em `http://127.0.0.1:5174/`. As telas são estas:
+
+- **Painel** (página inicial): mostra a visão geral da carteira. Tem pesquisa de empresas por nome ou CNPJ, indicadores e avisos. Os avisos cobrem notas que faltam no SIEG, notas para auditar, auditorias inconclusivas, com falha ou em execução, empresas nunca auditadas e, para administradores, o cofre e a validade dos certificados. O Painel também lista as últimas auditorias e, para administradores, os usuários e quantas empresas cada um enxerga.
+- **Auditorias**: traz o gráfico da carteira e a última auditoria de cada empresa, com pesquisa e filtros (com pendências, sem resultado final, tudo confere, nunca auditadas).
+- **Empresas**: lista os cartões das empresas com pesquisa. Cada cartão abre a empresa para auditar.
+- **Usuários e acessos** (somente administradores): permite cadastrar logins locais e CNPJs e conceder ou revogar o acesso por empresa, com pesquisa.
+- **Integrações**: concentra os certificados do escritório.
+- **Automações** (somente administradores): a carteira inteira é auditada de tempos em tempos, por exemplo a cada 7 dias, no horário escolhido. Também é possível disparar uma rodada na hora. O Painel do administrador mostra as empresas da última rodada com notas que não batem. Veja o ADR-015.
+
+Os dados do Painel vêm de `GET /api/v1/access/overview`, uma única chamada com a última execução de cada empresa autorizada e as execuções mais recentes. Antes, o painel fazia uma chamada por empresa. A navegação vira menu lateral recolhível abaixo de 1024 px. As contas já existentes no Keycloak entram pelo link **Entrar com conta do escritório**.
 
 O Fiscal Audit guarda somente o hash PBKDF2 das senhas locais. A autenticação local usa a mesma sessão HTTP do aplicativo, proteção CSRF e limite de tentativas. A remoção de um usuário do Fiscal Audit revoga os vínculos e elimina sua credencial local. A conta do Keycloak, quando existir, é administrada no provedor.
 

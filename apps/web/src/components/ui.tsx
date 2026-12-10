@@ -78,9 +78,9 @@ export function Button({
 
 export function PageHeader({ title, description, aside }: { title: string; description?: ReactNode; aside?: ReactNode }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
+    <header className="flex flex-col gap-4 border-b border-rule pb-5 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
       <div className="max-w-3xl">
-        <h1 className="text-xl font-semibold tracking-tight text-ink">{title}</h1>
+        <h1 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">{title}</h1>
         {description ? <p className="mt-1 text-sm text-muted">{description}</p> : null}
       </div>
       {aside ? <div className="flex items-center gap-2">{aside}</div> : null}

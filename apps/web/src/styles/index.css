@@ -89,6 +89,18 @@
   ::selection {
     background: var(--color-brand-tint);
   }
+
+  /* Monitores largos (1536 px+): texto um pouco maior para leitura a distância. */
+  @media (min-width: 1536px) {
+    html {
+      font-size: 106.25%;
+    }
+  }
+
+  /* Rolagem horizontal discreta nas tabelas largas em telas estreitas. */
+  .overflow-x-auto {
+    scrollbar-width: thin;
+  }
 }
 
 @layer components {
@@ -109,6 +121,22 @@
 
   .drawer-overlay {
     animation: fade-in 180ms ease-out both;
+  }
+
+  /* Entrada de tela: só opacidade e 4 px, para orientar sem distrair. */
+  .page-enter {
+    animation: page-in 220ms ease-out both;
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 

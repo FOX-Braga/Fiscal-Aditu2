@@ -3,6 +3,7 @@ package com.fiscalaudit.connectors.sieg;
 import com.fiscalaudit.fiscaldocuments.domain.InvalidFiscalXmlException;
 import com.fiscalaudit.fiscaldocuments.domain.MunicipalNfse;
 import com.fiscalaudit.fiscaldocuments.domain.NfseDocument;
+import com.fiscalaudit.fiscaldocuments.domain.NfseScope;
 import com.fiscalaudit.fiscaldocuments.xml.AbrasfNfseParser;
 import com.fiscalaudit.fiscaldocuments.xml.NfseNacionalParser;
 import com.fiscalaudit.shared.Cnpj;
@@ -30,15 +31,25 @@ public final class SiegInventoryReader {
     }
 
     public SiegInventory read(Cnpj empresa, YearMonth mes, ZoneId zona) {
-        LocalDate inicio = mes.atDay(1);
-        LocalDate fim = mes.atEndOfMonth();
+        return read(empresa, mes, zona, NfseScope.EMITIDAS_POR_EMISSAO, LocalDate.now(zona));
+    }
+
+    /**
+     * Lê as NFS-e da empresa no escopo. O SIEG só filtra por data de emissão: por competência a janela pedida vai até
+     * o fim do mês seguinte e as notas de outra competência ficam em {@code foraDoEscopo}.
+     */
+    public SiegInventory read(Cnpj empresa, YearMonth mes, ZoneId zona, NfseScope escopo, LocalDate hoje) {
+        LocalDate[] janela = escopo.janelaDeEmissao(mes, hoje);
+        LocalDate inicio = janela[0];
+        LocalDate fim = janela[1];
+        boolean recebidas = escopo.papel() == NfseScope.Papel.RECEBIDAS;
         List<NfseDocument> notas = new ArrayList<>();
         List<String> fora = new ArrayList<>();
         List<String> naoLidos = new ArrayList<>();
         List<MunicipalNfse> municipais = new ArrayList<>();
         int contagem;
         try {
-            contagem = client.contarNfse(empresa, inicio, fim);
+            contagem = client.contarNfse(empresa, inicio, fim, recebidas);
         } catch (SiegException e) {
             return new SiegInventory(false, "contagem indisponível: " + e.getMessage(), List.of(), -1, 0, 0,
                     List.of(), List.of());
@@ -54,7 +65,7 @@ public final class SiegInventoryReader {
             }
             List<byte[]> xmls;
             try {
-                xmls = client.baixarNfse(empresa, inicio, fim, SiegClient.TAKE_MAXIMO, skip);
+                xmls = client.baixarNfse(empresa, inicio, fim, SiegClient.TAKE_MAXIMO, skip, recebidas);
             } catch (SiegException e) {
                 motivo = "falha na página com Skip " + skip + ": " + e.getMessage();
                 break;
@@ -62,7 +73,7 @@ public final class SiegInventoryReader {
             paginas++;
             recebidos += xmls.size();
             for (byte[] xml : xmls) {
-                classify(xml, empresa, mes, zona, notas, municipais, fora, naoLidos);
+                classify(xml, empresa, mes, zona, escopo, notas, municipais, fora, naoLidos);
             }
             if (xmls.size() < SiegClient.TAKE_MAXIMO) {
                 break;
@@ -78,7 +89,11 @@ public final class SiegInventoryReader {
                 fora, naoLidos, municipais);
     }
 
-    private void classify(byte[] xml, Cnpj empresa, YearMonth mes, ZoneId zona, List<NfseDocument> notas,
+    private static String papel(NfseScope escopo) {
+        return escopo.papel() == NfseScope.Papel.EMITIDAS ? "prestadora" : "tomadora";
+    }
+
+    private void classify(byte[] xml, Cnpj empresa, YearMonth mes, ZoneId zona, NfseScope escopo, List<NfseDocument> notas,
             List<MunicipalNfse> municipais, List<String> fora, List<String> naoLidos) {
         NfseDocument nota;
         try {
@@ -90,10 +105,10 @@ public final class SiegInventoryReader {
             }
             try {
                 for (MunicipalNfse m : abrasf.parse(xml)) {
-                    if (!empresa.value().equals(m.prestador())) {
-                        fora.add("municipal " + m.numero() + ": prestador diferente da empresa");
-                    } else if (m.dataEmissao() == null || !YearMonth.from(m.dataEmissao()).equals(mes)) {
-                        fora.add("municipal " + m.numero() + ": emitida em " + m.dataEmissao());
+                    if (!escopo.doPapel(empresa.value(), m.prestador(), m.tomador())) {
+                        fora.add("municipal " + m.numero() + ": empresa não é a " + papel(escopo));
+                    } else if (!escopo.noMes(mes, m.competencia(), m.dataEmissao())) {
+                        fora.add("municipal " + m.numero() + ": fora do mês (" + escopo.descricao() + ")");
                     } else {
                         municipais.add(m);
                     }
@@ -103,10 +118,10 @@ public final class SiegInventoryReader {
             }
             return;
         }
-        if (!empresa.value().equals(nota.prestador())) {
-            fora.add(nota.chaveAcesso() + ": prestador diferente da empresa");
-        } else if (!YearMonth.from(nota.dataEmissao().atZoneSameInstant(zona)).equals(mes)) {
-            fora.add(nota.chaveAcesso() + ": emitida em " + nota.dataEmissao());
+        if (!escopo.doPapel(empresa.value(), nota.prestador(), nota.tomador())) {
+            fora.add(nota.chaveAcesso() + ": empresa não é a " + papel(escopo));
+        } else if (!escopo.noMes(mes, nota.competencia(), nota.dataEmissao().atZoneSameInstant(zona).toLocalDate())) {
+            fora.add(nota.chaveAcesso() + ": fora do mês (" + escopo.descricao() + ")");
         } else {
             notas.add(nota);
         }

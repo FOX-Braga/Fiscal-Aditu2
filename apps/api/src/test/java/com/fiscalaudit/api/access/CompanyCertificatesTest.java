@@ -189,4 +189,75 @@ class CompanyCertificatesTest {
             server.stop(0);
         }
     }
+
+    /**
+     * Caso real da AC: o .p7b do certificado renovado traz a cadeia com a raiz primeiro. O A1 remontado precisa da
+     * ordem certificado → AC → raiz, senão o Java recusa ("Certificate chain is not valid").
+     */
+    @Test
+    void juntaPfxComP7bQueTrazACadeiaNaOrdemInversa() throws Exception {
+        Path ca = temp.resolve("ca.p12");
+        String pass = "synthetic-password";
+        keytool("-genkeypair", "-alias", "raiz", "-dname", "CN=Raiz Sintetica", "-keyalg", "RSA", "-storetype", "PKCS12",
+                "-keystore", ca.toString(), "-storepass", pass, "-validity", "3650", "-ext", "bc:c");
+        keytool("-genkeypair", "-alias", "ac", "-dname", "CN=AC Sintetica", "-keyalg", "RSA", "-storetype", "PKCS12",
+                "-keystore", ca.toString(), "-storepass", pass, "-validity", "3650", "-ext", "bc:c");
+        Path acRequest = temp.resolve("ac.csr");
+        keytool("-certreq", "-alias", "ac", "-keystore", ca.toString(), "-storepass", pass, "-file", acRequest.toString());
+        Path acCer = temp.resolve("ac.cer");
+        keytool("-gencert", "-alias", "raiz", "-keystore", ca.toString(), "-storepass", pass, "-infile", acRequest.toString(),
+                "-outfile", acCer.toString(), "-ext", "bc:c", "-validity", "3650");
+        Path rootCer = temp.resolve("raiz.cer");
+        keytool("-exportcert", "-alias", "raiz", "-keystore", ca.toString(), "-storepass", pass, "-file", rootCer.toString());
+
+        Path old = temp.resolve("titular.pfx");
+        keytool("-genkeypair", "-alias", "titular", "-dname", "CN=TITULAR FICTICIO:12345678909", "-keyalg", "RSA",
+                "-storetype", "PKCS12", "-keystore", old.toString(), "-storepass", pass, "-startdate", "-2y", "-validity", "30");
+        Path request = temp.resolve("titular.csr");
+        keytool("-certreq", "-alias", "titular", "-keystore", old.toString(), "-storepass", pass, "-file", request.toString());
+        Path renewedCer = temp.resolve("renovado.cer");
+        keytool("-gencert", "-alias", "ac", "-keystore", ca.toString(), "-storepass", pass, "-infile", request.toString(),
+                "-outfile", renewedCer.toString(), "-validity", "365", "-ext", "eku=clientAuth");
+
+        var factory = java.security.cert.CertificateFactory.getInstance("X.509");
+        java.util.function.Function<Path, java.security.cert.X509Certificate> read = path -> {
+            try (var in = Files.newInputStream(path)) {
+                return (java.security.cert.X509Certificate) factory.generateCertificate(in);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+        var renewed = read.apply(renewedCer);
+        var root = read.apply(rootCer);
+        var ac = read.apply(acCer);
+        byte[] p7b = factory.generateCertPath(java.util.List.of(renewed, root, ac)).getEncoded("PKCS7");
+
+        var saved = new AtomicReference<JsonNode>();
+        var json = JsonMapper.builder().build();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/kv/data/fiscal-audit/certificates/escritorio-pf", exchange -> {
+            try (exchange) {
+                saved.set(json.readTree(exchange.getRequestBody()).required("data"));
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        server.start();
+        try {
+            var certificates = new CompanyCertificates(URI.create("http://127.0.0.1:" + server.getAddress().getPort()), "synthetic-token");
+            var pfx = new MockMultipartFile("file", "titular.pfx", "application/x-pkcs12", Files.readAllBytes(old));
+            var renewal = new MockMultipartFile("renewal", "renovado.p7b", "application/x-pkcs7-certificates", p7b);
+
+            var metadata = certificates.save("escritorio-pf", pfx, pass, renewal);
+
+            assertThat(metadata.valid()).isTrue();
+            var rebuilt = java.security.KeyStore.getInstance("PKCS12");
+            rebuilt.load(new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(saved.get().required("pkcs12").asString())),
+                    pass.toCharArray());
+            String alias = rebuilt.aliases().nextElement();
+            assertThat(rebuilt.isKeyEntry(alias)).isTrue();
+            assertThat(rebuilt.getCertificateChain(alias)).containsExactly(renewed, ac, root);
+        } finally {
+            server.stop(0);
+        }
+    }
 }

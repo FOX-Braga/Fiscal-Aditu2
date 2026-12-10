@@ -19,6 +19,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
@@ -35,6 +37,7 @@ import tools.jackson.databind.JsonNode;
 @Service
 @Profile("identity")
 class CompanyCertificates {
+    private static final Logger LOG = LoggerFactory.getLogger("fiscal-audit.certificados");
     private final URI address;
     private final OpenBaoTokens tokens;
     private final RestClient http;
@@ -175,18 +178,15 @@ class CompanyCertificates {
                     throw rejected("O .cer renovado é de outro titular.");
                 }
                 // Mesma chave: monta o A1 com a chave privada original e o certificado renovado.
-                var chain = new ArrayList<java.security.cert.Certificate>();
-                chain.add(renewed);
-                for (X509Certificate other : renewals) if (other != renewed) chain.add(other);
+                var pool = new ArrayList<X509Certificate>();
+                for (X509Certificate other : renewals) if (other != renewed) pool.add(other);
                 var oldChain = store.getCertificateChain(alias);
                 if (oldChain != null) {
-                    for (int i = 1; i < oldChain.length; i++) {
-                        if (!chain.contains(oldChain[i])) chain.add(oldChain[i]);
-                    }
+                    for (int i = 1; i < oldChain.length; i++) if (oldChain[i] instanceof X509Certificate x) pool.add(x);
                 }
                 var rebuilt = KeyStore.getInstance("PKCS12");
                 rebuilt.load(null, null);
-                rebuilt.setKeyEntry(alias, privateKey, keyPassword, chain.toArray(java.security.cert.Certificate[]::new));
+                rebuilt.setKeyEntry(alias, privateKey, keyPassword, chainOf(renewed, pool));
                 var bytes = new java.io.ByteArrayOutputStream();
                 rebuilt.store(bytes, keyPassword);
                 Arrays.fill(pkcs12, (byte) 0);
@@ -216,6 +216,8 @@ class CompanyCertificates {
                     .contentType(MediaType.APPLICATION_JSON).body(payload).retrieve().toBodilessEntity());
             return metadata;
         } catch (IOException | GeneralSecurityException error) {
+            // Só a classe e a mensagem da biblioteca (nunca contêm a senha nem o conteúdo), para diagnóstico.
+            LOG.info("Certificado ({}) não lido: {}: {}", key, error.getClass().getSimpleName(), error.getMessage());
             throw rejected("Não foi possível ler o certificado. Confira o arquivo e a senha.");
         } catch (RestClientException error) {
             throw unavailable();
@@ -238,6 +240,27 @@ class CompanyCertificates {
 
     private URI endpoint(String key) {
         return address.resolve("/v1/kv/data/fiscal-audit/certificates/" + key);
+    }
+
+    /**
+     * Cadeia na ordem que o PKCS#12 exige: certificado, AC emissora, ..., raiz. O .p7b das ACs costuma vir na ordem
+     * inversa (raiz primeiro) e o Java recusa a cadeia fora de ordem; certificados que não ligam são deixados de fora.
+     */
+    static java.security.cert.Certificate[] chainOf(X509Certificate leaf, List<X509Certificate> pool) {
+        var chain = new ArrayList<X509Certificate>();
+        chain.add(leaf);
+        var rest = new ArrayList<>(pool);
+        while (true) {
+            X509Certificate last = chain.getLast();
+            if (last.getIssuerX500Principal().equals(last.getSubjectX500Principal())) break;
+            X509Certificate issuer = rest.stream()
+                    .filter(c -> c.getSubjectX500Principal().equals(last.getIssuerX500Principal()) && !chain.contains(c))
+                    .findFirst().orElse(null);
+            if (issuer == null) break;
+            chain.add(issuer);
+            rest.removeIf(issuer::equals);
+        }
+        return chain.toArray(java.security.cert.Certificate[]::new);
     }
 
     /**

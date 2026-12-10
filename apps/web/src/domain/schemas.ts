@@ -103,7 +103,7 @@ export const discrepancyState = z.enum([
 export const fiscalSituation = z.enum(['NORMAL', 'CANCELADA', 'SUBSTITUIDA']);
 
 export const fiscalDocumentSchema = z.object({
-  accessKey: z.string().regex(/^\d{50}$/, 'chave NFS-e de 50 dígitos'),
+  accessKey: z.string().regex(/^[0-9A-Z]{50}$/, 'chave NFS-e de 50 posições (dígitos ou letras maiúsculas)'),
   number: z.string(),
   issuedAt: isoDateTime,
   providerCnpj: cnpjDigits,

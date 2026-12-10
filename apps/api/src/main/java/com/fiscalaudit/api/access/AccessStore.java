@@ -5,19 +5,41 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import javax.sql.DataSource;
+
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 final class AccessStore {
     private final JdbcClient db;
+    private final DataSource dataSource;
     private final Set<UUID> administrators;
 
+    AccessStore(DataSource dataSource, Set<UUID> administrators) {
+        this(JdbcClient.create(dataSource), dataSource, administrators);
+    }
+
     AccessStore(JdbcClient db, Set<UUID> administrators) {
+        this(db, null, administrators);
+    }
+
+    private AccessStore(JdbcClient db, DataSource dataSource, Set<UUID> administrators) {
         this.db = db;
+        this.dataSource = dataSource;
         this.administrators = Set.copyOf(administrators);
         for (UUID administrator : this.administrators) {
             db.sql("INSERT INTO fiscal_access.app_user (id, name) VALUES (?, 'Administrador') ON CONFLICT DO NOTHING")
                     .param(administrator).update();
         }
+    }
+
+    /** Mesmo banco de acesso, para transações explícitas (fila do ADN, ADR-016); nulo quando criado só com JdbcClient. */
+    DataSource dataSource() {
+        return dataSource;
+    }
+
+    /** Mesma conexão do banco de acesso, para as tabelas da automação. */
+    JdbcClient jdbc() {
+        return db;
     }
 
     boolean isAdministrator(UUID id) {

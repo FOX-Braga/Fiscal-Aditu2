@@ -82,8 +82,15 @@ public final class AbrasfNfseParser {
         boolean espelho = outras != null && outras.toLowerCase(Locale.ROOT).contains(ESPELHO);
         Element sucesso = first(comp, "Sucesso");
         boolean cancelada = sucesso != null && "true".equalsIgnoreCase(text(sucesso));
+        String competencia = text(child(inf, "Competencia"));
+        LocalDate dataCompetencia;
+        try {
+            dataCompetencia = competencia == null || competencia.length() < 10 ? null : LocalDate.parse(competencia.substring(0, 10));
+        } catch (DateTimeParseException e) {
+            throw new InvalidFiscalXmlException("Competencia municipal inválida.");
+        }
         return new MunicipalNfse(numero, text(child(inf, "CodigoVerificacao")), cnpjPrestador, tomador, data,
-                servico, liquido, espelho, cancelada, sha256);
+                servico, liquido, espelho, cancelada, sha256, dataCompetencia);
     }
 
     private static BigDecimal decimal(String value) {

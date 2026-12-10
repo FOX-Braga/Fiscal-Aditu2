@@ -9,6 +9,8 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.regex.Pattern;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -26,7 +28,12 @@ import org.w3c.dom.Node;
 public final class NfseNacionalParser {
 
     public static final String NAMESPACE = "http://www.sped.fazenda.gov.br/nfse";
-    private static final Pattern ID = Pattern.compile("^NFS(\\d{50})$");
+    /**
+     * {@code NFS} + chave de 50 posições. No leiaute 1.01 a chave tinha só dígitos; nas NFS-e do leiaute 1.02 o código
+     * numérico (9 posições antes do DV) traz letras maiúsculas (visto em XMLs reais do ADN e do SIEG, 10/12/2026),
+     * e o CNPJ alfanumérico também cabe nessa forma. A chave é tratada como identificador opaco.
+     */
+    private static final Pattern ID = Pattern.compile("^NFS([0-9A-Z]{50})$");
     private static final Pattern DECIMAL = Pattern.compile("^-?\\d{1,15}(\\.\\d{1,10})?$");
 
     /** Indica se o XML é uma NFS-e nacional, sem lançar exceção (útil para separar eventos e outros layouts). */
@@ -49,7 +56,7 @@ public final class NfseNacionalParser {
         Element inf = required(root, "infNFSe");
         var id = ID.matcher(inf.getAttribute("Id"));
         if (!id.matches()) {
-            throw new InvalidFiscalXmlException("Atributo Id da NFS-e fora do formato NFS + 50 dígitos.");
+            throw new InvalidFiscalXmlException("Atributo Id da NFS-e fora do formato NFS + 50 dígitos ou letras maiúsculas.");
         }
         Element dps = required(required(inf, "DPS"), "infDPS");
         Element prest = required(dps, "prest");
@@ -76,7 +83,102 @@ public final class NfseNacionalParser {
                 money(requiredText(vServPrest, "vServ"), "vServ"),
                 valoresNfse == null ? null : optionalMoney(text(child(valoresNfse, "vLiq")), "vLiq"),
                 text(child(inf, "cStat")),
-                sha256(xml));
+                sha256(xml),
+                campos(inf, dps));
+    }
+
+    /**
+     * Campos do relatório no estilo do Portal Nacional, pelo nome da tag do leiaute (valores como texto, sem
+     * conversão). Campos ausentes no XML ficam fora do mapa. Os grupos de IBS/CBS são procurados em qualquer nível
+     * de {@code infNFSe}, porque variam entre versões do leiaute.
+     */
+    private static Map<String, String> campos(Element inf, Element dps) {
+        Map<String, String> out = new LinkedHashMap<>();
+        put(out, "nNFSe", text(child(inf, "nNFSe")));
+        put(out, "cStat", text(child(inf, "cStat")));
+        put(out, "dCompet", text(child(dps, "dCompet")));
+        put(out, "dhEmi", text(child(dps, "dhEmi")));
+        put(out, "xLocEmi", text(child(inf, "xLocEmi")));
+        put(out, "xLocIncid", text(child(inf, "xLocIncid")));
+        put(out, "xTribNac", text(child(inf, "xTribNac")));
+        Element emit = child(inf, "emit");
+        Element prest = child(dps, "prest");
+        String prestDoc = prest == null ? null : firstText(prest, "CNPJ", "CPF", "NIF");
+        String emitDoc = emit == null ? null : firstText(emit, "CNPJ", "CPF");
+        put(out, "prestDoc", prestDoc != null ? prestDoc : emitDoc);
+        String prestNome = prest == null ? null : text(child(prest, "xNome"));
+        if (prestNome == null && emit != null && (prestDoc == null || prestDoc.equals(emitDoc))) prestNome = text(child(emit, "xNome"));
+        put(out, "prestNome", prestNome);
+        Element toma = child(dps, "toma");
+        if (toma != null) {
+            put(out, "tomaDoc", firstText(toma, "CNPJ", "CPF", "NIF"));
+            put(out, "tomaNome", text(child(toma, "xNome")));
+        }
+        Element serv = child(dps, "serv");
+        Element cServ = serv == null ? null : child(serv, "cServ");
+        if (cServ != null) {
+            put(out, "cTribNac", text(child(cServ, "cTribNac")));
+            put(out, "cNBS", text(child(cServ, "cNBS")));
+        }
+        Element valoresDps = child(dps, "valores");
+        if (valoresDps != null) {
+            Element vServPrest = child(valoresDps, "vServPrest");
+            put(out, "vServ", vServPrest == null ? null : text(child(vServPrest, "vServ")));
+            Element desc = child(valoresDps, "vDescCondIncond");
+            if (desc != null) {
+                put(out, "vDescIncond", text(child(desc, "vDescIncond")));
+                put(out, "vDescCond", text(child(desc, "vDescCond")));
+            }
+            Element dedRed = child(valoresDps, "vDedRed");
+            put(out, "vDR", dedRed == null ? null : text(child(dedRed, "vDR")));
+            Element trib = child(valoresDps, "trib");
+            Element tribMun = trib == null ? null : child(trib, "tribMun");
+            if (tribMun != null) {
+                put(out, "tribISSQN", text(child(tribMun, "tribISSQN")));
+                put(out, "tpRetISSQN", text(child(tribMun, "tpRetISSQN")));
+                put(out, "pAliq", text(child(tribMun, "pAliq")));
+            }
+            Element tribFed = trib == null ? null : child(trib, "tribFed");
+            if (tribFed != null) {
+                Element piscofins = child(tribFed, "piscofins");
+                if (piscofins != null) {
+                    put(out, "CST", text(child(piscofins, "CST")));
+                    put(out, "vPis", text(child(piscofins, "vPis")));
+                    put(out, "vCofins", text(child(piscofins, "vCofins")));
+                    put(out, "tpRetPisCofins", text(child(piscofins, "tpRetPisCofins")));
+                }
+                put(out, "vRetCP", text(child(tribFed, "vRetCP")));
+                put(out, "vRetIRRF", text(child(tribFed, "vRetIRRF")));
+                put(out, "vRetCSLL", text(child(tribFed, "vRetCSLL")));
+            }
+        }
+        Element valores = child(inf, "valores");
+        if (valores != null) {
+            put(out, "pAliqAplic", text(child(valores, "pAliqAplic")));
+            put(out, "vBC", text(child(valores, "vBC")));
+            put(out, "vISSQN", text(child(valores, "vISSQN")));
+            put(out, "vTotalRet", text(child(valores, "vTotalRet")));
+            put(out, "vLiq", text(child(valores, "vLiq")));
+        }
+        for (String tag : new String[] {"vIBSUF", "vIBSMun", "vCBS", "vIBSSN", "vCBSSN"}) {
+            put(out, tag, text(descendant(inf, tag)));
+        }
+        return out;
+    }
+
+    private static void put(Map<String, String> out, String key, String value) {
+        if (value != null) out.put(key, value);
+    }
+
+    private static Element descendant(Element parent, String localName) {
+        for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if (node instanceof Element element) {
+                if (localName.equals(element.getLocalName())) return element;
+                Element found = descendant(element, localName);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     public static String sha256(byte[] bytes) {
