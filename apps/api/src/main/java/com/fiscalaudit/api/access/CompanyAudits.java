@@ -115,8 +115,7 @@ class CompanyAudits {
         State state = state(company.id());
         if (!state.available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, state.reason());
         if (!workerSlot.tryAcquire()) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, portfolioRunning
-                    ? "A auditoria automática da carteira está em andamento. Tente de novo quando ela terminar." : null);
+            throw new ResponseStatusException(HttpStatus.CONFLICT, busyReason());
         }
         Run first = newRun(month, papeis.getFirst(), base);
         running.put(company.id(), first);
@@ -165,6 +164,29 @@ class CompanyAudits {
             running.remove(company.id());
             workerSlot.release();
         }
+    }
+
+    /**
+     * Reserva a vaga única do worker para outra execução (pesquisa de NF-e), sem esperar: o servidor tem pouca
+     * memória e só um processo do worker roda por vez. Falso quando ocupada.
+     */
+    boolean tryReserveWorker() {
+        return workerSlot.tryAcquire();
+    }
+
+    void releaseWorker() {
+        workerSlot.release();
+    }
+
+    /** Espera a vez na vaga única do worker (a pesquisa de NF-e da auditoria combinada roda depois da NFS-e). */
+    void acquireWorker() throws InterruptedException {
+        workerSlot.acquire();
+    }
+
+    /** Explica por que a vaga do worker está ocupada (auditoria automática da carteira ou outra execução). */
+    String busyReason() {
+        return portfolioRunning ? "A auditoria automática da carteira está em andamento. Tente de novo quando ela terminar."
+                : "Outra auditoria ou pesquisa está em execução. Tente de novo em alguns minutos.";
     }
 
     /** Sinaliza que a auditoria automática ocupa o worker, para explicar o 409 das auditorias manuais. */

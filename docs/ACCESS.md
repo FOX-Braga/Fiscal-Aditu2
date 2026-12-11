@@ -70,3 +70,4 @@ Use realm e banco dedicados por escritório, Keycloak em modo de produção, MFA
   - envio do cabeçalho `X-CSRF-TOKEN`;
   - exibição de erro retornado pela API.
 - O login interativo completo (senha temporária e troca de senha no Keycloak) é um passo manual do administrador e não é automatizado.
+- Testes de segurança (SQL injection, XSS, CSRF, IDOR, escalonamento de privilégio, força bruta, fixação de sessão, vazamento em log), verificação ao vivo e coleção do Postman: veja [tests/security/README.md](../tests/security/README.md).

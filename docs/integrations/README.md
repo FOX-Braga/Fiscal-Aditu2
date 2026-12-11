@@ -253,6 +253,23 @@ Arquivo gerado no portal pelo escritório, importado por upload (ou RPA autoriza
 
 ---
 
+## 8. Receita Federal — Dados abertos do CNPJ (situação cadastral)
+
+Escolhida pelo responsável em 11/12/2026 como fonte da situação cadastral (ativa, baixada etc.) das empresas da carteira. Os arquivos são públicos e baixados por inteiro. Nenhum CNPJ da carteira é enviado a terceiros. APIs de terceiros (por exemplo, ReceitaWS ou BrasilAPI) receberiam os CNPJs da carteira e não foram adotadas. A consulta no site da Receita tem CAPTCHA e não pode ser automatizada.
+
+| Item | Situação |
+|---|---|
+| Dicionário de dados | **[Oficial]** `https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf` ("Novo Layout para os DADOS ABERTOS do CNPJ", 6 páginas, SHA-256 `0a52d6bd…a5fce0`), lido em 11/12/2026. |
+| Colunas de ESTABELECIMENTOS | **[Oficial]** 30 campos, nesta ordem: CNPJ básico, CNPJ ordem, CNPJ DV, identificador matriz/filial, nome fantasia, **situação cadastral** (6º), **data da situação** (7º), **motivo da situação** (8º), cidade no exterior, país, início da atividade, CNAE principal, CNAE secundária, tipo de logradouro, logradouro, número, complemento, bairro, CEP, UF, município, DDD 1, telefone 1, DDD 2, telefone 2, DDD do fax, fax, e-mail, situação especial e data da situação especial. |
+| Códigos de situação | **[Oficial]** 01 – NULA, 2 – ATIVA, 3 – SUSPENSA, 4 – INAPTA, 08 – BAIXADA. |
+| Separador | **[Oficial]** ponto e vírgula. |
+| Aspas, codificação, formato de data, cabeçalho | **[Pendente]** não constam do dicionário. O leitor aceita campos com ou sem aspas, recebe a codificação do chamador e guarda a data sem interpretá-la. Confirmar com um arquivo real. |
+| CNPJ alfanumérico | **[Pendente]** o dicionário não trata do tema. O leitor monta o CNPJ com `Cnpj.of`, que aceita os dois formatos. |
+| Diretório de download | **[Pendente]** `arquivos.receitafederal.gov.br/` redireciona para um compartilhamento Nextcloud (`/index.php/s/…`). Os caminhos antigos `/dados/cnpj/` e `/dados/cnpj/dados_abertos_cnpj/` retornaram 404. Nomes, divisão e periodicidade dos arquivos não foram confirmados. Nenhum arquivo de dados foi baixado. |
+| Implementação | `connectors/rfb-cnpj`: leitor em fluxo de ESTABELECIMENTOS. Guarda apenas CNPJ, código, data e motivo da situação das empresas da carteira. Nome fantasia, endereço, telefones e e-mail não são retidos. Download, extração do ZIP e agendamento ainda não foram implementados. |
+
+---
+
 ## Resumo do que pedir
 
 | Para quem | Pedido |
@@ -278,4 +295,5 @@ Arquivo gerado no portal pelo escritório, importado por upload (ou RPA autoriza
 - ADN Contribuinte, OpenAPI oficial (acesso com certificado): https://adn.producaorestrita.nfse.gov.br/contribuintes/swagger/v1/swagger.json
 - Domínio — Documentação Integração API para ERPs: https://suporte.dominioatendimento.com/central/faces/solucao.html?codigo=8476
 - Onvio BR Accounting API (especificações IntegrationResource, ClientInfoResource, InvoiceIntegrationResource): https://developerportal.thomsonreuters.com/onvio-br-accounting-api
+- Receita Federal — dicionário de dados abertos do CNPJ (lido em 11/12/2026): https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf
 - Relatos de desenvolvedores sobre `cnpjConsulta` no ADN (não oficiais): https://github.com/ticarbovapt/carbohub-gestao/pull/948, https://github.com/contabilidade-01/PortalFiscal_Nescon/pull/10, https://github.com/omartelo/nfse4j/pull/4

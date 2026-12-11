@@ -257,8 +257,40 @@ it('starts an audit for the selected company and shows the running status', asyn
   expect(await screen.findByText('Auditoria em execução')).toBeInTheDocument();
   const call = fetcher.mock.calls.find(([url, init]) => url === endpoint && init?.method === 'POST');
   expect(call?.[1]?.headers).toMatchObject({ 'X-CSRF-TOKEN': 'token-csrf-teste' });
-  expect(JSON.parse(String(call?.[1]?.body))).toEqual({ month: '2025-10', papel: 'AMBAS', base: 'COMPETENCIA' });
-  expect(screen.getByText(/NF-e, NFC-e e portais estaduais ainda não estão integrados/)).toBeInTheDocument();
+  // Padrão: NFS-e e NF-e na mesma auditoria; a NF-e entra na fila do worker no servidor.
+  expect(JSON.parse(String(call?.[1]?.body))).toEqual({ month: '2025-10', papel: 'AMBAS', base: 'COMPETENCIA', modelos: 'AMBOS' });
+  expect(screen.getByText(/A NF-e é sempre pelo mês de emissão/)).toBeInTheDocument();
+});
+
+it('audits only NF-e through the NF-e search route, or only NFS-e without the NF-e flag', async () => {
+  window.history.replaceState({}, '', `/empresas/${company}`);
+  const user = userEvent.setup();
+  const audit = `/api/v1/access/companies/${company}/audit`;
+  const nfe = `/api/v1/access/companies/${company}/nfe`;
+  const fetcher = backend({
+    'GET /api/v1/access/session': () => Response.json(session()),
+    'GET /api/v1/access/overview': () => overview([linked]),
+    'GET /api/v1/access/companies': () => Response.json([linked]),
+    [`GET ${audit}`]: () => Response.json({ available: true, reason: null, run: null }),
+    [`GET ${audit}s`]: () => Response.json([]),
+    [`GET ${nfe}`]: () => Response.json({ available: true, reason: null, run: null }),
+    [`GET ${nfe}/execucoes`]: () => Response.json([]),
+    [`POST ${nfe}`]: () => new Response(null, { status: 202 }),
+    [`POST ${audit}`]: () => new Response(null, { status: 202 }),
+  });
+  render(<AccessApp />);
+  fireEvent.change(await screen.findByLabelText('Mês'), { target: { value: '2025-10' } });
+  await user.click(screen.getByRole('radio', { name: 'Só NF-e' }));
+  await user.click(screen.getByRole('button', { name: 'Iniciar auditoria' }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([url, init]) => url === nfe && init?.method === 'POST')).toBe(true));
+  const nfeCall = fetcher.mock.calls.find(([url, init]) => url === nfe && init?.method === 'POST');
+  expect(JSON.parse(String(nfeCall?.[1]?.body))).toEqual({ month: '2025-10', papel: 'EMITIDAS' });
+  expect(nfeCall?.[1]?.headers).toMatchObject({ 'X-CSRF-TOKEN': 'token-csrf-teste' });
+  await user.click(screen.getByRole('radio', { name: 'Só NFS-e' }));
+  await user.click(screen.getByRole('button', { name: 'Iniciar auditoria' }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([url, init]) => url === audit && init?.method === 'POST')).toBe(true));
+  const auditCall = fetcher.mock.calls.find(([url, init]) => url === audit && init?.method === 'POST');
+  expect(JSON.parse(String(auditCall?.[1]?.body))).toEqual({ month: '2025-10', papel: 'EMITIDAS', base: 'COMPETENCIA' });
 });
 
 it('lets an administrator upload an office certificate (PJ) as multipart data with CSRF', async () => {

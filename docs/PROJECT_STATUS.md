@@ -101,6 +101,11 @@ Testes manuais somente de leitura, autorizados pelo desenvolvedor. Detalhes e ev
 - Matriz e filiais com o mesmo nome curto receberam sufixo `MT` ou `FL <estabelecimento>` (PARK MAIS e REDE).
 - A empresa que já existia, cadastrada como "maiara fabro", foi renomeada para "MAYARA MT", como consta na planilha.
 - IE e IM da planilha não foram gravadas porque o esquema atual não tem essas colunas. Nenhum CNPJ ou dado da planilha foi versionado.
+- **11/12/2026:** a pedido do responsável, e com confirmação explícita, 24 empresas foram removidas do banco local `fiscal_access`, numa única transação com o papel `fa_access`. A transação conferia a contagem esperada e a ausência de rodada em execução. O banco passou de 102 para 78 empresas.
+  - Removidas: AGRO I, AL TRANSPORTES, ANDRE MIRANDA, CONCREART, GILMAR, LL SERV., JRP, M.A. SERVIÇOS, MAYARA FL05, MGR- INC FL01, FL02 e FL04, MORENO, ROSA, SAUDE+ CARTÃO, SAUDE+ CLINICA, SIMPLIFICA, SUZUTEC, TRÍADE e TRINITA FL01, FL02, FL03, FL04 e MT.
+  - O `ON DELETE CASCADE` apagou os itens dessas empresas nas rodadas automáticas anteriores. Nenhuma delas tinha vínculo de usuário nem documentos da fila do ADN.
+  - As pastas de relatórios em `FA_ACCESS_AUDIT_REPORTS` foram mantidas no disco.
+  - A API não tem operação de exclusão de empresa, por isso a remoção foi feita por SQL.
 
 ## Retentativa de falhas transitórias do ADN (10/12/2026)
 
@@ -212,3 +217,52 @@ Testes manuais somente de leitura, autorizados pelo desenvolvedor. Detalhes e ev
 - **Testes:** `quedaRapidaDoBancoNaoParaOLoteNemPerdeOResultado` e `bancoForaPorMuitoTempoInterrompeOLoteEErroDeProgramaNaoERepetido`. API: 62 testes, 0 falhas, 3 ignorados (PostgreSQL).
 - **Limitação:** se o OpenBao cair durante a auditoria de uma empresa, ela termina `INCONCLUSIVA` (o worker registra o motivo), e não é repetida automaticamente.
 - **Implantação:** API reiniciada às 15:10 com a correção.
+
+## Situação cadastral do CNPJ pelos dados abertos da RFB (11/12/2026)
+
+- **Pedido:** identificar se o CNPJ de uma empresa está ativo ou baixado. Como fonte, o responsável escolheu os dados abertos do CNPJ da Receita Federal. Nenhum CNPJ da carteira é enviado a terceiros.
+- **Contrato:** o dicionário oficial (`cnpj-metadados.pdf`, gov.br) foi lido. Os detalhes estão na [matriz de integrações](integrations/README.md), seção 8.
+  - **Oficial:** ordem das 30 colunas de ESTABELECIMENTOS, separador `;` e códigos 01 NULA, 2 ATIVA, 3 SUSPENSA, 4 INAPTA e 08 BAIXADA.
+  - **Pendente:** codificação, aspas, formato da data e diretório de download.
+- **Implementado:**
+  - `SituacaoCadastral` (shared-kernel) classifica pelo rótulo ou pelo código oficial. Valor vazio ou desconhecido vira `DESCONHECIDA` e nunca conta como ativo.
+  - Novo módulo `connectors/rfb-cnpj`: `EstabelecimentosScanner` lê em fluxo e guarda só CNPJ, código, data e motivo dos CNPJs da carteira.
+  - `ResultadoSituacoes` devolve `DESCONHECIDA` para CNPJ ausente ou repetido, e também quando a leitura tem linhas rejeitadas.
+- **Testes:** `mvnw -pl modules/shared-kernel,connectors/rfb-cnpj -am install` passou. shared-kernel: 117 testes, 0 falhas. rfb-cnpj: 18 testes, 0 falhas. Cobertura de linhas de 100% nos dois módulos; branches em 98,8% e 95,6%.
+  - **Ambiente:** na primeira tentativa, a JVM de testes caiu por falta de memória nativa: a máquina tem 4 GB, com 24 MB livres. A repetição passou com `JAVA_TOOL_OPTIONS=-Xss512k -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=48m -XX:+UseSerialGC -Xmx256m`.
+- **Não feito:**
+  - download dos arquivos, extração segura do ZIP, agendamento mensal, persistência e exibição no painel;
+  - teste com arquivo real.
+  - Nenhum arquivo de dados da RFB foi baixado.
+
+## Testes de segurança da API e do painel (11/12/2026)
+
+- **Pedido:** testes unitários e de segurança detalhados. Escopo: SQL injection, script no nome (XSS), tentativa de virar administrador alterando valores no navegador e força bruta. Entregar também uma coleção do Postman.
+- **Falhas encontradas e corrigidas:**
+  - **Senha no log.** O `DefaultHandlerExceptionResolver` gravava em WARN o valor rejeitado dos campos inválidos, por exemplo a senha curta de uma nova credencial, e também as cargas do atacante (risco de log injection). O novo `AccessErrors` responde 400 sem corpo e registra só os nomes dos campos.
+  - **Limite de login frágil.** O `LocalLoginThrottle` dependia de `getServletPath()` e deixava de contar tentativas quando esse valor vinha vazio. Agora usa `PathPatternRequestMatcher` para `POST /api/v1/access/login`.
+- **Testes novos:**
+  - `SecurityAttackSurfaceTest` (164);
+  - `LocalLoginThrottleTest` (6);
+  - `LoginRealServerTest` (2, Tomcat real: fixação de sessão e força bruta);
+  - `Access.security.test.tsx` (21, XSS no painel).
+- **Verificação ao vivo:** `tests/security/Invoke-LiveSecurityChecks.ps1` fez 54 verificações contra a API e o painel locais, e todas passaram.
+- **Postman:** a coleção `tests/security/postman/` tem 58 requisições e um guia em `tests/security/README.md`. As pastas sem login (00, 01 e 04) foram executadas: 82 de 82 asserções aprovadas. As pastas 02 e 03 precisam de credenciais de teste e não foram executadas.
+- **Resultados:**
+  - `verify` da API: 234 testes, 0 falhas, 7 ignorados (3 PostgreSQL opcionais e 4 GET no teste de CSRF). O build terminou com erro só no `repackage`, porque a API em execução prendia o JAR. O JAR foi regerado com `package -DskipTests` com a API parada, e a API foi reiniciada com as correções.
+  - Vitest de segurança: 21 de 21. `tsc` e `eslint` sem erros.
+- **Sem vulnerabilidade encontrada:**
+  - SQL injection (todo SQL é parametrizado);
+  - IDOR;
+  - CSRF;
+  - escalonamento por cabeçalhos, claims ou parâmetros forjados;
+  - XSS armazenado e refletido;
+  - path traversal;
+  - Actuator;
+  - leitura de `.env` pelo Vite (o `/@fs` responde 403; os demais caminhos devolvem o `index.html`).
+- **Pendências de segurança:**
+  - Atrás de proxy, todos os clientes compartilham o IP 127.0.0.1. O limite de 10 tentativas por minuto e o teto global de 80 permitem bloquear o login de todos. Em produção, é preciso repassar o IP real por proxy confiável.
+  - Não há bloqueio por conta: a janela é fixa, de 1 minuto.
+- **Ambiente:** em 11/12/2026 às 09h, o Windows registrou memória virtual insuficiente (WSL cerca de 2 GB, Java cerca de 1,5 GB). A API voltou com `-Xmx512m`.
+- **Nada foi commitado.**
+

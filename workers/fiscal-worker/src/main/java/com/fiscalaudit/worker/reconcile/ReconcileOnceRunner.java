@@ -43,7 +43,7 @@ import tools.jackson.databind.json.JsonMapper;
  * vem de {@code FA_BAO_TOKEN}, definido só no processo pelo script de execução.
  */
 @Component
-@Profile("reconcile-once")
+@Profile("reconcile-once & !nfe55")
 class ReconcileOnceRunner implements ApplicationRunner, ExitCodeGenerator {
 
     private static final Logger LOG = LoggerFactory.getLogger(ReconcileOnceRunner.class);

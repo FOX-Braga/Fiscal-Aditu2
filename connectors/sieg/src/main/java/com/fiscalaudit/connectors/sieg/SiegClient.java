@@ -44,6 +44,7 @@ public final class SiegClient {
         void pause(Duration duration) throws InterruptedException;
     }
 
+    public static final int TIPO_NFE = 1;
     public static final int TIPO_NFSE = 3;
     public static final int TAKE_MAXIMO = 50;
 
@@ -53,7 +54,9 @@ public final class SiegClient {
     private static final Map<String, Duration> INTERVALS = Map.of(
             "baixar-xmls", Duration.ofSeconds(31),
             "contar-xmls", Duration.ofSeconds(13),
-            "baixar-xml", Duration.ofMillis(3100));
+            "baixar-xml", Duration.ofMillis(3100),
+            // Limite de baixar-eventos não publicado (11/12/2026): o mesmo intervalo de baixar-xmls, por cautela.
+            "baixar-eventos", Duration.ofSeconds(31));
 
     private final URI baseUri;
     private final String apiKey;
@@ -153,6 +156,79 @@ public final class SiegClient {
         }
         requireOk(response, "baixar-xml");
         return decodeXmls(response.body());
+    }
+
+    /**
+     * Quantidade de NF-e (campo {@code NFe} de {@code contar-xmls}) com emissão no período; {@code recebidas} filtra
+     * por {@code CnpjDest}, senão por {@code CnpjEmit}. Conferido com empresa piloto em 11/12/2026.
+     */
+    public int contarNfe(Cnpj empresa, LocalDate inicio, LocalDate fim, boolean recebidas) {
+        HttpResponse<byte[]> response = post("contar-xmls", periodo(empresa, inicio, fim, recebidas));
+        if (response.statusCode() == 404) {
+            return 0;
+        }
+        requireOk(response, "contar-xmls");
+        JsonNode root = unwrap(json(response.body(), "contar-xmls"), "contar-xmls");
+        if (root == null) {
+            return 0;
+        }
+        JsonNode nfe = root.get("NFe");
+        if (nfe == null || !nfe.canConvertToInt()) {
+            throw new SiegException("contar-xmls sem o campo NFe. Estrutura recebida: " + describe(root), 200);
+        }
+        return nfe.asInt();
+    }
+
+    /**
+     * Uma página de XMLs de NF-e ({@code TipoXml = 1}, sem eventos). Para NF-e o filtro de emissão aceita hora; o
+     * SIEG devolve um ZIP binário (conferido em 11/12/2026). Vazia quando o SIEG responde 404.
+     */
+    public List<byte[]> baixarNfe(Cnpj empresa, LocalDate inicio, LocalDate fim, int take, int skip, boolean recebidas) {
+        checkPage(take, skip);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("TipoXml", TIPO_NFE);
+        body.put("Take", take);
+        body.put("Skip", skip);
+        body.putAll(periodo(empresa, inicio, fim, recebidas));
+        body.put("BaixarEventos", false);
+        HttpResponse<byte[]> response = post("baixar-xmls", body);
+        if (response.statusCode() == 404) {
+            return List.of();
+        }
+        requireOk(response, "baixar-xmls");
+        return decodeXmls(response.body());
+    }
+
+    /**
+     * Uma página de eventos de NF-e de um tipo ({@code POST baixar-eventos}, {@code TipoXml = 1}) com data do evento
+     * no período; {@code recebidas} filtra por {@code CnpjDest}, senão por {@code CnpjEmit}. Vazia quando 404.
+     */
+    public List<byte[]> baixarEventosNfe(Cnpj empresa, int tipoEvento, LocalDate inicio, LocalDate fim, int take, int skip,
+            boolean recebidas) {
+        checkPage(take, skip);
+        if (fim.isBefore(inicio)) {
+            throw new IllegalArgumentException("Período invertido.");
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("TipoXml", TIPO_NFE);
+        body.put("TipoEvento", tipoEvento);
+        body.put(recebidas ? "CnpjDest" : "CnpjEmit", empresa.value());
+        body.put("DataInicioEvento", inicio + "T00:00:00.000");
+        body.put("DataFimEvento", fim + "T23:59:59.999");
+        body.put("Take", take);
+        body.put("Skip", skip);
+        HttpResponse<byte[]> response = post("baixar-eventos", body);
+        if (response.statusCode() == 404) {
+            return List.of();
+        }
+        requireOk(response, "baixar-eventos");
+        return decodeXmls(response.body());
+    }
+
+    private static void checkPage(int take, int skip) {
+        if (take < 1 || take > TAKE_MAXIMO || skip < 0) {
+            throw new IllegalArgumentException("Take entre 1 e 50 e Skip não negativo.");
+        }
     }
 
     private static Map<String, Object> periodo(Cnpj empresa, LocalDate inicio, LocalDate fim, boolean recebidas) {

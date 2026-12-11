@@ -28,6 +28,7 @@
         <module>modules/reconciliation</module>
         <module>connectors/adn</module>
         <module>connectors/sieg</module>
+        <module>connectors/rfb-cnpj</module>
         <module>apps/api</module>
         <module>workers/fiscal-worker</module>
     </modules>
@@ -75,6 +76,11 @@
             <dependency>
                 <groupId>com.fiscalaudit</groupId>
                 <artifactId>connector-sieg</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.fiscalaudit</groupId>
+                <artifactId>connector-rfb-cnpj</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

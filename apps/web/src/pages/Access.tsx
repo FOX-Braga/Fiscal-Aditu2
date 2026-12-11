@@ -9,6 +9,7 @@ import { formatCnpj } from '../lib/cnpj';
 import { AuditDonut, RunValues, TotalsTable, type BreakdownKey } from './access/charts';
 import { DashboardPage } from './access/dashboard';
 import { AutomationPage } from './access/automation';
+import { NfeDetailPage, NfeSearchSection } from './access/nfe';
 import {
   AuditStatusTag, CompanySearchField, DivergencesPage, HistoryPage, IntegrationsPage, PortfolioOverview, RecoveriesPage, RetryPanel,
   SkeletonPanel, situationsFor, useAssignedCompanies, useOverview,
@@ -188,6 +189,7 @@ function CompanyAuditPage({ session }: { session: Session }) {
     <PageHeader title={selected.name} description={formatCnpj(selected.cnpj)} />
     <AuditForm session={session} companyId={selected.id} />
     <AuditHistory session={session} companyId={selected.id} />
+    <NfeSearchSection session={session} companyId={selected.id} />
   </>;
 }
 
@@ -314,25 +316,42 @@ function AuditForm({ session, companyId }: { session: Session; companyId: string
     refetchInterval: (query) => query.state.data?.run?.status === 'EM_EXECUCAO' ? 5000 : false,
   });
   const start = useMutation({
-    mutationFn: async (input: { month: string; papel: string; base: string }) => {
-      await request(path, { method: 'POST', body: JSON.stringify(input),
-        headers: { [session.csrfHeader]: session.csrfToken, 'Content-Type': 'application/json' } });
+    mutationFn: async ({ modelos, ...input }: { month: string; papel: string; base: string; modelos: string }) => {
+      const headers = { [session.csrfHeader]: session.csrfToken, 'Content-Type': 'application/json' };
+      // Só NF-e: rota própria da pesquisa. NFS-e (com ou sem NF-e): a auditoria; com NF-e, ela entra na fila do worker.
+      if (modelos === 'NFE55') {
+        await request(`/companies/${companyId}/nfe`, { method: 'POST', body: JSON.stringify({ month: input.month, papel: input.papel }), headers });
+      } else {
+        await request(path, { method: 'POST', body: JSON.stringify(modelos === 'AMBOS' ? { ...input, modelos } : input), headers });
+      }
     },
     onSettled: () => Promise.all([client.invalidateQueries({ queryKey }), client.invalidateQueries({ queryKey: ['access', 'history', companyId] }),
-      client.invalidateQueries({ queryKey: ['access', 'overview'] })]),
+      client.invalidateQueries({ queryKey: ['access', 'overview'] }), client.invalidateQueries({ queryKey: ['access', 'nfe'] }),
+      client.invalidateQueries({ queryKey: ['access', 'nfe-history'] })]),
   });
   const current = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(new Date());
   const run = audit.data?.run;
-  return <Section title="Auditoria de NFS-e (notas de serviço)" description="Compara nota a nota as NFS-e do Ambiente Nacional com as do SIEG. Somente leitura: nada é enviado ou excluído.">
+  return <Section title="Auditoria fiscal" description="NFS-e: compara nota a nota o Ambiente Nacional com o SIEG. NF-e (modelo 55): lista as notas guardadas no SIEG com a situação de cada uma. Somente leitura: nada é enviado, manifestado ou excluído.">
     <Panel className="space-y-4 p-5">
       <form className="space-y-4" onSubmit={(event) => {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
-        const [month, papel, base] = ['month', 'papel', 'base'].map((k) => data.get(k));
-        if (typeof month === 'string' && typeof papel === 'string' && typeof base === 'string') start.mutate({ month, papel, base });
+        const [month, papel, base, modelos] = ['month', 'papel', 'base', 'modelos'].map((k) => data.get(k));
+        if (typeof month === 'string' && typeof papel === 'string' && typeof base === 'string' && typeof modelos === 'string') {
+          start.mutate({ month, papel, base, modelos });
+        }
       }}>
         <div className="flex flex-wrap items-start gap-6">
           <label className="block text-sm">Mês<input type="month" name="month" required max={current} defaultValue={current} className={fieldClass} /></label>
+          <fieldset className="text-sm">
+            <legend className="mb-1">Notas</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {([['AMBOS', 'NFS-e e NF-e', 'serviço e produto (modelo 55); a NF-e roda depois da NFS-e'], ['NFSE', 'Só NFS-e', 'notas de serviço'],
+                ['NFE55', 'Só NF-e', 'notas de produto, modelo 55']] as const).map(([value, label, hint]) =>
+                <label key={value} className="inline-flex items-center gap-1.5" title={hint}>
+                  <input type="radio" name="modelos" value={value} defaultChecked={value === 'AMBOS'} />{label}</label>)}
+            </div>
+          </fieldset>
           <fieldset className="text-sm">
             <legend className="mb-1">Tipo de nota</legend>
             <div className="flex flex-wrap gap-x-4 gap-y-1">
@@ -343,7 +362,7 @@ function AuditForm({ session, companyId }: { session: Session; companyId: string
             </div>
           </fieldset>
           <fieldset className="text-sm">
-            <legend className="mb-1">Período por</legend>
+            <legend className="mb-1">Período da NFS-e por</legend>
             <div className="flex flex-wrap gap-x-4 gap-y-1">
               <label className="inline-flex items-center gap-1.5"><input type="radio" name="base" value="COMPETENCIA" defaultChecked />Competência (como o Portal Nacional)</label>
               <label className="inline-flex items-center gap-1.5"><input type="radio" name="base" value="EMISSAO" />Data de emissão</label>
@@ -352,14 +371,15 @@ function AuditForm({ session, companyId }: { session: Session; companyId: string
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" variant="primary" disabled={!audit.data?.available || start.isPending || run?.status === 'EM_EXECUCAO'}>Iniciar auditoria</Button>
-          <p className="text-xs text-muted">NF-e, NFC-e e portais estaduais ainda não estão integrados; esta auditoria cobre somente NFS-e.</p>
+          <p className="text-xs text-muted">A NF-e é sempre pelo mês de emissão e o resultado aparece mais abaixo. A consulta às SEFAZ e a NFC-e ainda não estão integradas.</p>
         </div>
       </form>
       {audit.isPending && <p role="status">Verificando disponibilidade…</p>}
       {audit.isError && <p role="alert">{audit.error.message}</p>}
       {audit.data && !audit.data.available && <p role="alert" className="text-sm">{audit.data.reason}</p>}
       {start.isError && <p role="alert">{start.error instanceof AccessError && start.error.status === 409
-        ? 'Já existe uma auditoria em execução. Aguarde e tente novamente.' : start.error.message}</p>}
+        ? 'Já existe uma auditoria ou pesquisa em execução. Aguarde e tente novamente.'
+        : start.error instanceof AccessError && start.error.status === 503 ? 'O worker não está disponível no servidor para este tipo de nota.' : start.error.message}</p>}
       {run?.status === 'EM_EXECUCAO' && <p role="status" className="text-sm">Lendo o Ambiente Nacional e o SIEG. Isso leva alguns minutos; pode sair desta página.</p>}
       {run && <RunSummary run={run} companyId={companyId} />}
     </Panel>
@@ -564,6 +584,7 @@ function AccessPage() {
           <Route path="empresas" element={<><PageHeader title="Empresas" description="Pesquise pelo nome ou CNPJ e abra a empresa para auditar uma competência." /><CompaniesPage session={identity} /></>} />
           <Route path="empresas/:id" element={<CompanyAuditPage session={identity} />} />
           <Route path="empresas/:id/auditorias/:run" element={<AuditDetailPage session={identity} />} />
+          <Route path="empresas/:id/nfe/:run" element={<NfeDetailPage session={identity} />} />
           <Route path="auditorias" element={<><PageHeader title="Auditorias" description="Resultado da última auditoria de cada empresa: NFS-e do Ambiente Nacional comparadas com o SIEG, nota a nota." /><PortfolioOverview session={identity} /></>} />
           <Route path="integracoes" element={<><PageHeader title="Integrações" description="Fontes consultadas, modo de operação e certificados." />
             <IntegrationsPage session={identity} />

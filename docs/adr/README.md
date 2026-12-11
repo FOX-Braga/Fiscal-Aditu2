@@ -18,6 +18,8 @@
 | [ADR-014](ADR-014-identidade-e-vinculos-cnpj.md) | Identidade e acesso por CNPJ | Aceita | Pedido do responsável, 08/12/2026 |
 | [ADR-015](ADR-015-auditoria-automatica-da-carteira.md) | Auditoria automática da carteira | Aceita | Pedido do responsável, 10/12/2026 |
 | [ADR-016](ADR-016-cursor-da-fila-do-adn.md) | Leitura incremental da fila do ADN por empresa | Aceita | Pedido do responsável, 10/12/2026 |
+| [ADR-017](ADR-017-conciliacao-multimodelo-e-multifonte.md) | Conciliação de vários modelos fiscais e várias fontes de referência | Proposta | Plano NF-e 55, 11/12/2026 |
+| [ADR-018](ADR-018-captura-continua-nfe-distribuicao.md) | Captura contínua da distribuição de NF-e | Proposta (em espera pela D1) | Plano NF-e 55, 11/12/2026 |
 
 As ADR-001 a 008 estão descritas em `docs/reference/Fiscal_Audit_Implementacao.md` (seção 05) e serão
 transcritas para arquivos próprios na Fase 01, sem alteração de conteúdo.

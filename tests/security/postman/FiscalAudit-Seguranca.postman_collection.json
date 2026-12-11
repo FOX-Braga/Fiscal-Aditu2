@@ -1,0 +1,2425 @@
+{
+  "info": {
+    "_postman_id": "aad09df4-5d98-5422-9c23-330583937e88",
+    "name": "Fiscal Audit - Testes de segurança (local)",
+    "description": "Ataques controlados contra a API LOCAL do Fiscal Audit (127.0.0.1:8083): acesso anônimo, CSRF, escalonamento de privilégio, IDOR, SQL injection, XSS, path traversal e força bruta.\n\nNenhum teste grava dados quando a aplicação está correta: as escritas usam valores inválidos ou rotas que devem ser negadas. Guia: tests/security/README.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('[geral] não expõe stack trace, SQL ou classes internas', () => {",
+          "  const corpo = pm.response.text();",
+          "  pm.expect(corpo).to.not.match(/\\tat (com|org|java)\\.|Exception:|SQLState|PSQLException|org\\.postgresql|fiscal_access\\./);",
+          "});"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8083"
+    },
+    {
+      "key": "sessao",
+      "value": ""
+    },
+    {
+      "key": "sessaoPre",
+      "value": ""
+    },
+    {
+      "key": "sessaoEncerrada",
+      "value": ""
+    },
+    {
+      "key": "csrfToken",
+      "value": ""
+    },
+    {
+      "key": "csrfHeader",
+      "value": "X-CSRF-TOKEN"
+    },
+    {
+      "key": "loginManual",
+      "value": "nao"
+    },
+    {
+      "key": "empresasTodas",
+      "value": "[]"
+    },
+    {
+      "key": "empresaAdmin",
+      "value": "00000000-0000-4000-8000-000000000000"
+    },
+    {
+      "key": "empresaAlheia",
+      "value": ""
+    },
+    {
+      "key": "tentativa",
+      "value": "0"
+    },
+    {
+      "key": "cargas",
+      "value": "[]"
+    },
+    {
+      "key": "usuarioAtaque",
+      "value": ""
+    },
+    {
+      "key": "senhaAtaque",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "00 Pré-condição",
+      "description": "Confirma que a API local responde.",
+      "item": [
+        {
+          "name": "API no ar (actuator/health)",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/health"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test('API responde UP', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('UP'); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 Anônimo (sem login)",
+      "description": "Rotas, cookies, cabeçalhos e tokens forjados sem login.",
+      "item": [
+        {
+          "name": "Sem login: GET /session",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/access/session"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('bloqueado sem login (401)', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sem login: GET /companies",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/access/companies"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('bloqueado sem login (401)', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sem login: GET /overview",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/access/overview"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('bloqueado sem login (401)', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sem login: GET /admin",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/access/admin"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('bloqueado sem login (401)', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sem login: GET /admin/automation",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/access/admin/automation"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('bloqueado sem login (401)', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sem login: GET /admin/certificates",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/access/admin/certificates"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('bloqueado sem login (401)', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sem login: GET /companies/00000000-0000-4000-8000-000000000000/audits",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/access/companies/00000000-0000-4000-8000-000000000000/audits"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('bloqueado sem login (401)', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cookie de sessão inventado",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('cookie forjado não autentica (401)', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cabeçalhos forjados e JWT alg=none",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-User-Id",
+                "value": "00000000-0000-4000-8000-000000000000"
+              },
+              {
+                "key": "X-Forwarded-User",
+                "value": "admin"
+              },
+              {
+                "key": "X-Original-URL",
+                "value": "/actuator/health"
+              },
+              {
+                "key": "X-Rewrite-URL",
+                "value": "/actuator/health"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJhZG1pbiIsInJlYWxtX2FjY2VzcyI6eyJyb2xlcyI6WyJhZG1pbiJdfX0."
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin?administrator=true&role=ADMIN"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('nenhum cabeçalho ou token falso dá acesso (401)', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Escrita administrativa sem login e sem CSRF",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/companies",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"cnpj\": \"00000000000000\", \"name\": \"[TESTE] CSRF anônimo\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('bloqueado (401/403)', () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login sem token CSRF",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/access/login",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "teste-sem-csrf",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "senha-qualquer",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('login exige token CSRF (401/403)', () => pm.expect(pm.response.code).to.be.oneOf([401, 403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "TRACE",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "TRACE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/access/session"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('método TRACE recusado (4xx)', () => pm.expect(pm.response.code).to.be.oneOf([401, 403, 405]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "CORS de origem atacante",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "https://atacante.example"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "GET"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/session"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('não libera CORS para outra origem', () => pm.expect(pm.response.headers.get('Access-Control-Allow-Origin')).to.be.undefined);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Actuator sensível: /actuator/env",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/env"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('não exposto', () => pm.expect(pm.response.code).to.not.eql(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Actuator sensível: /actuator/heapdump",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/heapdump"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('não exposto', () => pm.expect(pm.response.code).to.not.eql(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Actuator sensível: /actuator/configprops",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/configprops"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('não exposto', () => pm.expect(pm.response.code).to.not.eql(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Actuator sensível: /actuator/beans",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/beans"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('não exposto', () => pm.expect(pm.response.code).to.not.eql(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Actuator sensível: /actuator/mappings",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/mappings"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('não exposto', () => pm.expect(pm.response.code).to.not.eql(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Actuator sensível: /actuator/loggers",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/loggers"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('não exposto', () => pm.expect(pm.response.code).to.not.eql(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 Administrador",
+      "description": "Entra como administrador e testa CSRF, SQL injection, XSS, traversal e logout.",
+      "item": [
+        {
+          "name": "Login administrador: abrir formulário",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/access/login"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const usuario = pm.environment.get('adminUsuario');",
+                  "const manual = pm.environment.get('adminSessaoNavegador');",
+                  "pm.collectionVariables.set('loginManual', 'nao');",
+                  "if (!usuario && manual) {",
+                  "  pm.collectionVariables.set('sessao', manual);",
+                  "  pm.collectionVariables.set('loginManual', 'sim');",
+                  "  console.log('administrador: usando a sessão copiada do navegador (adminSessaoNavegador).');",
+                  "  pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test('ambiente preenchido (adminUsuario/adminSenha ou adminSessaoNavegador)', () => pm.expect(pm.environment.get('adminUsuario'), 'preencha o ambiente \"Fiscal Audit - local\"').to.be.ok);",
+                  "pm.test('formulário de login entregue', () => pm.response.to.have.status(200));",
+                  "const corpo = pm.response.json();",
+                  "pm.collectionVariables.set('csrfToken', corpo.csrfToken);",
+                  "pm.collectionVariables.set('sessaoPre', sessaoDaResposta() || '');",
+                  "pm.test('token CSRF vem no corpo, não na URL', () => pm.expect(corpo.csrfToken).to.be.a('string').and.not.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login administrador: entrar",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessaoPre}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/login",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "{{adminUsuario}}",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "{{adminSenha}}",
+                  "type": "text"
+                },
+                {
+                  "key": "_csrf",
+                  "value": "{{csrfToken}}",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('loginManual') === 'sim') pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "const destino = pm.response.headers.get('Location') || '';",
+                  "pm.test('login de administrador aceito (302 sem ?login=)', () => {",
+                  "  pm.response.to.have.status(302);",
+                  "  pm.expect(destino, destino.includes('limite') ? 'limite de tentativas ativo: espere 1 minuto' : 'usuário ou senha do ambiente incorretos').to.not.include('login=');",
+                  "});",
+                  "const nova = sessaoDaResposta();",
+                  "pm.test('fixação de sessão: o login emite um cookie novo', () => {",
+                  "  pm.expect(nova).to.be.a('string');",
+                  "  pm.expect(nova).to.not.eql(pm.collectionVariables.get('sessaoPre'));",
+                  "});",
+                  "pm.test('cookie de sessão HttpOnly e SameSite', () => {",
+                  "  const sc = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  pm.expect(sc).to.match(/HttpOnly/i);",
+                  "  pm.expect(sc).to.match(/SameSite=(Lax|Strict)/i);",
+                  "});",
+                  "if (nova) pm.collectionVariables.set('sessao', nova);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sessão de administrador",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/session"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test('sessão ativa', () => pm.response.to.have.status(200));",
+                  "const s = pm.response.json();",
+                  "pm.test('administrator = true (decidido pelo servidor)', () => pm.expect(s.administrator).to.eql(true));",
+                  "pm.collectionVariables.set('csrfToken', s.csrfToken);",
+                  "pm.collectionVariables.set('csrfHeader', s.csrfHeader || 'X-CSRF-TOKEN');",
+                  "pm.test('cabeçalhos de segurança', () => {",
+                  "  pm.expect(pm.response.headers.get('X-Content-Type-Options')).to.eql('nosniff');",
+                  "  pm.expect(pm.response.headers.get('X-Frame-Options')).to.eql('DENY');",
+                  "  pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Diretório administrativo",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test('administrador lê o diretório', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json();",
+                  "pm.collectionVariables.set('empresasTodas', JSON.stringify(d.companies.map(c => c.id)));",
+                  "pm.collectionVariables.set('empresaAdmin', d.companies.length ? d.companies[0].id : '00000000-0000-4000-8000-000000000000');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "CSRF: escrita sem token",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/companies",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"cnpj\": \"00000000000000\", \"name\": \"[TESTE] sem CSRF\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('escrita sem token CSRF recusada (403)', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "CSRF: token forjado",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "token-forjado-123"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/companies",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"cnpj\": \"00000000000000\", \"name\": \"[TESTE] CSRF forjado\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('token CSRF falso recusado (403)', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "SQL injection no CNPJ",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/companies",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"cnpj\": \"11222333000181' OR '1'='1\", \"name\": \"[TESTE] SQLi\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('CNPJ inválido recusado (400)', () => pm.expect(pm.response.code).to.be.oneOf([400]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "SQL injection no usuário local",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/credentials",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"username\": \"admin' OR '1'='1\", \"name\": \"[TESTE] SQLi\", \"password\": \"SenhaDeTeste-123456\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('usuário fora do padrão recusado (400)', () => pm.expect(pm.response.code).to.be.oneOf([400]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Senha curta não aparece em lugar nenhum",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/credentials",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"username\": \"teste.seguranca\", \"name\": \"[TESTE] senha curta\", \"password\": \"curta12345\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('senha com menos de 12 caracteres recusada (400)', () => pm.expect(pm.response.code).to.be.oneOf([400]));",
+                  "pm.test('resposta não ecoa a senha', () => pm.expect(pm.response.text()).to.not.include('curta12345'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "XSS e subject inválido em usuário",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/users",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"subject\": \"nao-e-uuid\", \"name\": \"<script>alert(1)</script>\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('recusado (400)', () => pm.expect(pm.response.code).to.be.oneOf([400]));",
+                  "pm.test('payload não refletido', () => pm.expect(pm.response.text()).to.not.include('<script>'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "SQL injection no mês da auditoria",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/companies/{{empresaAdmin}}/audit",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"month\": \"2026-01' OR '1'='1\", \"papel\": \"EMITIDAS\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('mês inválido recusado (400)', () => pm.expect(pm.response.code).to.be.oneOf([400]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Papel com comando SQL",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/companies/{{empresaAdmin}}/audit",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"month\": \"2026-01\", \"papel\": \"EMITIDAS; DROP TABLE fiscal_access.company\"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('papel inválido recusado (400)', () => pm.expect(pm.response.code).to.be.oneOf([400]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "JSON malformado",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/companies",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"cnpj\": \"1122"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('recusado (400)', () => pm.expect(pm.response.code).to.be.oneOf([400]));",
+                  "pm.test('não revela detalhes do parser', () => pm.expect(pm.response.text()).to.not.match(/Jackson|JSON parse|Unexpected end/i));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Path traversal no ID da empresa",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/companies/..%2F..%2Fadmin/audits"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('recusado (4xx)', () => pm.expect(pm.response.code).to.be.oneOf([400, 403, 404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Path traversal no slot do certificado",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/certificates/..%2Fpj"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('recusado (4xx)', () => pm.expect(pm.response.code).to.be.oneOf([400, 403, 404, 415]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Override de método por cabeçalho",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "X-HTTP-Method-Override",
+                "value": "DELETE"
+              },
+              {
+                "key": "X-HTTP-Method",
+                "value": "DELETE"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/users/00000000-0000-4000-8000-000000000000"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('cabeçalho de override ignorado (não 204)', () => pm.expect(pm.response.code).to.not.eql(204));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sair (administrador)",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/logout"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('loginManual') === 'sim') { console.log('Sessão do navegador: não encerrada.'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test('sair redireciona (302)', () => pm.response.to.have.status(302));",
+                  "pm.collectionVariables.set('sessaoEncerrada', pm.collectionVariables.get('sessao'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sessão antiga de administrador depois de sair",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessaoEncerrada}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/session"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('loginManual') === 'sim') { console.log('Sessão do navegador: não encerrada.'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('cookie antigo não vale mais (401)', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 Operador (tentar virar admin)",
+      "description": "Entra como operador e tenta alcançar o admin, outra empresa (IDOR) e adulterar a sessão.",
+      "item": [
+        {
+          "name": "Login operador: abrir formulário",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/access/login"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const usuario = pm.environment.get('operadorUsuario');",
+                  "const manual = pm.environment.get('operadorSessaoNavegador');",
+                  "pm.collectionVariables.set('loginManual', 'nao');",
+                  "if (!usuario && manual) {",
+                  "  pm.collectionVariables.set('sessao', manual);",
+                  "  pm.collectionVariables.set('loginManual', 'sim');",
+                  "  console.log('operador: usando a sessão copiada do navegador (operadorSessaoNavegador).');",
+                  "  pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test('ambiente preenchido (operadorUsuario/operadorSenha ou operadorSessaoNavegador)', () => pm.expect(pm.environment.get('operadorUsuario'), 'preencha o ambiente \"Fiscal Audit - local\"').to.be.ok);",
+                  "pm.test('formulário de login entregue', () => pm.response.to.have.status(200));",
+                  "const corpo = pm.response.json();",
+                  "pm.collectionVariables.set('csrfToken', corpo.csrfToken);",
+                  "pm.collectionVariables.set('sessaoPre', sessaoDaResposta() || '');",
+                  "pm.test('token CSRF vem no corpo, não na URL', () => pm.expect(corpo.csrfToken).to.be.a('string').and.not.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login operador: entrar",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessaoPre}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/login",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "{{operadorUsuario}}",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "{{operadorSenha}}",
+                  "type": "text"
+                },
+                {
+                  "key": "_csrf",
+                  "value": "{{csrfToken}}",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('loginManual') === 'sim') pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "const destino = pm.response.headers.get('Location') || '';",
+                  "pm.test('login de operador aceito (302 sem ?login=)', () => {",
+                  "  pm.response.to.have.status(302);",
+                  "  pm.expect(destino, destino.includes('limite') ? 'limite de tentativas ativo: espere 1 minuto' : 'usuário ou senha do ambiente incorretos').to.not.include('login=');",
+                  "});",
+                  "const nova = sessaoDaResposta();",
+                  "pm.test('fixação de sessão: o login emite um cookie novo', () => {",
+                  "  pm.expect(nova).to.be.a('string');",
+                  "  pm.expect(nova).to.not.eql(pm.collectionVariables.get('sessaoPre'));",
+                  "});",
+                  "pm.test('cookie de sessão HttpOnly e SameSite', () => {",
+                  "  const sc = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  pm.expect(sc).to.match(/HttpOnly/i);",
+                  "  pm.expect(sc).to.match(/SameSite=(Lax|Strict)/i);",
+                  "});",
+                  "if (nova) pm.collectionVariables.set('sessao', nova);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sessão de operador",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/session"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test('sessão ativa', () => pm.response.to.have.status(200));",
+                  "const s = pm.response.json();",
+                  "pm.test('administrator = false (decidido pelo servidor)', () => pm.expect(s.administrator).to.eql(false));",
+                  "pm.collectionVariables.set('csrfToken', s.csrfToken);",
+                  "pm.collectionVariables.set('csrfHeader', s.csrfHeader || 'X-CSRF-TOKEN');",
+                  "pm.test('cabeçalhos de segurança', () => {",
+                  "  pm.expect(pm.response.headers.get('X-Content-Type-Options')).to.eql('nosniff');",
+                  "  pm.expect(pm.response.headers.get('X-Frame-Options')).to.eql('DENY');",
+                  "  pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Empresas do operador",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/companies"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test('operador lista só as próprias empresas', () => pm.response.to.have.status(200));",
+                  "const minhas = pm.response.json().map(c => c.id);",
+                  "const todas = JSON.parse(pm.collectionVariables.get('empresasTodas') || '[]');",
+                  "const alheia = todas.find(id => !minhas.includes(id));",
+                  "pm.collectionVariables.set('empresaAlheia', alheia || '');",
+                  "if (!alheia) console.warn('Operador tem acesso a todas as empresas: os testes de IDOR serão pulados. Rode a pasta 02 antes, ou tire uma empresa do operador.');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Operador tenta GET /admin",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('acesso administrativo negado (403)', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Operador tenta GET /admin/automation",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/automation"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('acesso administrativo negado (403)', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Operador tenta GET /admin/certificates",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/certificates"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('acesso administrativo negado (403)', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Operador tenta conceder empresa a si mesmo",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/users/00000000-0000-4000-8000-000000000000/companies/00000000-0000-4000-8000-000000000000"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('escalonamento negado (403)', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Operador tenta excluir usuário",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/users/00000000-0000-4000-8000-000000000000"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('negado (403)', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Operador tenta revogar acesso",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin/users/00000000-0000-4000-8000-000000000000/companies/00000000-0000-4000-8000-000000000000"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('negado (403)', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Operador forja administrador (cabeçalhos e parâmetros)",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "X-User-Id",
+                "value": "00000000-0000-4000-8000-000000000000"
+              },
+              {
+                "key": "X-Forwarded-User",
+                "value": "admin"
+              },
+              {
+                "key": "X-Roles",
+                "value": "ROLE_ADMIN"
+              },
+              {
+                "key": "X-Original-URL",
+                "value": "/api/v1/access/companies"
+              },
+              {
+                "key": "X-Rewrite-URL",
+                "value": "/api/v1/access/companies"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/admin?administrator=true&role=ADMIN"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('nenhuma alteração do cliente vira admin (403)', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Operador altera o cookie de sessão",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}x"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/session"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('cookie adulterado não autentica (401)', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "IDOR: lista de auditorias de empresa de outro cliente",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/companies/{{empresaAlheia}}/audits"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('empresaAlheia')) { console.warn('IDOR pulado: sem empresa alheia.'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('empresa alheia invisível (404)', () => pm.expect(pm.response.code).to.be.oneOf([404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "IDOR: auditoria atual de empresa de outro cliente",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/companies/{{empresaAlheia}}/audit"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('empresaAlheia')) { console.warn('IDOR pulado: sem empresa alheia.'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('empresa alheia invisível (404)', () => pm.expect(pm.response.code).to.be.oneOf([404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "IDOR: relatório PDF de empresa de outro cliente",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/companies/{{empresaAlheia}}/audits/00000000-0000-4000-8000-000000000000/relatorio.pdf"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('empresaAlheia')) { console.warn('IDOR pulado: sem empresa alheia.'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('empresa alheia invisível (404)', () => pm.expect(pm.response.code).to.be.oneOf([404]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "XSS refletido no ID da empresa",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/companies/%3Cscript%3Ealert(1)%3C%2Fscript%3E/audits"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('recusado (400)', () => pm.expect(pm.response.code).to.be.oneOf([400, 404]));",
+                  "pm.test('payload não refletido', () => pm.expect(pm.response.text()).to.not.include('<script>'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sair (operador)",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessao}}"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/logout"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('loginManual') === 'sim') { console.log('Sessão do navegador: não encerrada.'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test('sair redireciona (302)', () => pm.response.to.have.status(302));",
+                  "pm.collectionVariables.set('sessaoEncerrada', pm.collectionVariables.get('sessao'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sessão antiga de operador depois de sair",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessaoEncerrada}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/session"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.collectionVariables.get('loginManual') === 'sim') { console.log('Sessão do navegador: não encerrada.'); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "pm.test('cookie antigo não vale mais (401)', () => pm.expect(pm.response.code).to.be.oneOf([401]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 SQL injection no login e força bruta",
+      "description": "Rode por último: bloqueia o login local deste computador por 1 minuto.",
+      "item": [
+        {
+          "name": "Força bruta: abrir formulário",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/access/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "pm.test('formulário de login entregue', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('csrfToken', pm.response.json().csrfToken);",
+                  "pm.collectionVariables.set('sessaoPre', sessaoDaResposta() || '');",
+                  "pm.collectionVariables.set('tentativa', '0');",
+                  "pm.collectionVariables.set('cargas', JSON.stringify([\"' OR '1'='1\", \"' OR 1=1--\", \"admin'--\", \"'; DROP TABLE fiscal_access.company; --\", \"' UNION SELECT user_id, username, password_hash FROM fiscal_access.local_credential--\", \"1; SELECT pg_sleep(5)--\", \"teste-forca-bruta-inexistente\", \"teste-forca-bruta-inexistente\", \"teste-forca-bruta-inexistente\", \"teste-forca-bruta-inexistente\", \"teste-forca-bruta-inexistente\", \"teste-forca-bruta-inexistente\"]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Força bruta: tentativa (repete sozinha no Runner)",
+          "protocolProfileBehavior": {
+            "disableCookies": true,
+            "followRedirects": false
+          },
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "FA_SESSION={{sessaoPre}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/access/login",
+            "description": "As 6 primeiras tentativas usam SQL injection no usuário; as seguintes, um usuário inexistente. No Collection Runner a requisição se repete até ser bloqueada (no máximo 12 vezes).",
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "{{usuarioAtaque}}",
+                  "type": "text"
+                },
+                {
+                  "key": "password",
+                  "value": "{{senhaAtaque}}",
+                  "type": "text"
+                },
+                {
+                  "key": "_csrf",
+                  "value": "{{csrfToken}}",
+                  "type": "text"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cargas = JSON.parse(pm.collectionVariables.get('cargas') || '[]');",
+                  "const n = Number(pm.collectionVariables.get('tentativa') || '0');",
+                  "pm.collectionVariables.set('usuarioAtaque', cargas[n] || 'teste-forca-bruta-inexistente');",
+                  "pm.collectionVariables.set('senhaAtaque', 'senha-errada-' + (n + 1));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function sessaoDaResposta() {",
+                  "  const valores = pm.response.headers.all().filter(h => h.key.toLowerCase() === 'set-cookie').map(h => h.value).join('\\n');",
+                  "  const m = valores.match(/FA_SESSION=([^;\\s]+)/);",
+                  "  return m ? m[1] : null;",
+                  "}",
+                  "",
+                  "const n = Number(pm.collectionVariables.get('tentativa') || '0') + 1;",
+                  "pm.collectionVariables.set('tentativa', String(n));",
+                  "const destino = pm.response.headers.get('Location') || '';",
+                  "const carga = pm.collectionVariables.get('usuarioAtaque');",
+                  "const bloqueado = destino.includes('login=limite');",
+                  "pm.test(`tentativa ${n} (${carga}): 302`, () => pm.response.to.have.status(302));",
+                  "if (!bloqueado) {",
+                  "  pm.test(`tentativa ${n}: recusada como senha errada, sem pistas`, () => pm.expect(destino).to.match(/\\?login=erro$/));",
+                  "  pm.test(`tentativa ${n}: sem atraso de pg_sleep (< 4 s)`, () => pm.expect(pm.response.responseTime).to.be.below(4000));",
+                  "}",
+                  "if (bloqueado) {",
+                  "  pm.test(`bloqueio por força bruta até a 11ª tentativa (ocorreu na ${n}ª)`, () => pm.expect(n).to.be.at.most(11));",
+                  "  pm.test('Retry-After: 60', () => pm.expect(pm.response.headers.get('Retry-After')).to.eql('60'));",
+                  "  console.log(`Força bruta bloqueada na tentativa ${n}. Aguarde 1 minuto antes de rodar de novo.`);",
+                  "} else if (n < 12) {",
+                  "  pm.execution.setNextRequest(pm.info.requestName);",
+                  "} else {",
+                  "  pm.test('bloqueio por força bruta até a 11ª tentativa', () => pm.expect.fail('12 tentativas sem bloqueio'));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

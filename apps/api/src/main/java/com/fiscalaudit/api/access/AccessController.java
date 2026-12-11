@@ -44,9 +44,17 @@ class AccessController {
     private static final org.slf4j.Logger CERT_LOG = org.slf4j.LoggerFactory.getLogger("fiscal-audit.certificados");
     private final CompanyCertificates certificates;
     private final AuditAutomation automation;
+    private final NfeSearches nfe;
 
     AccessController(AccessStore store, PasswordEncoder passwords, CompanyAudits audits, CompanyCertificates certificates,
                      AuditAutomation automation) {
+        this(store, passwords, audits, certificates, automation, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    AccessController(AccessStore store, PasswordEncoder passwords, CompanyAudits audits, CompanyCertificates certificates,
+                     AuditAutomation automation, NfeSearches nfe) {
+        this.nfe = nfe;
         this.automation = automation;
         this.store = store;
         this.passwords = passwords;
@@ -205,7 +213,55 @@ class AccessController {
         }
         String papel = request.papel() == null ? "EMITIDAS" : request.papel();
         List<String> papeis = "AMBAS".equals(papel) ? List.of("EMITIDAS", "RECEBIDAS") : List.of(papel);
-        return audits.start(company, month, papeis, request.base() == null ? "COMPETENCIA" : request.base());
+        // AMBOS: a pesquisa de NF-e 55 entra na fila e roda quando a auditoria de NFS-e liberar o worker.
+        boolean withNfe = "AMBOS".equals(request.modelos());
+        if (withNfe) nfeSearches().checkCanQueue(company.id(), papeis);
+        var run = audits.start(company, month, papeis, request.base() == null ? "COMPETENCIA" : request.base());
+        if (withNfe) {
+            try {
+                nfeSearches().enqueue(company, month, papeis);
+            } catch (ResponseStatusException concurrent) {
+                // Outra pesquisa de NF-e da empresa começou entre a conferência e a fila: a NFS-e segue, e a
+                // pesquisa já em andamento aparece no painel.
+            }
+        }
+        return run;
+    }
+
+    /** Pesquisa de NF-e modelo 55 no SIEG (somente leitura): disponibilidade e última execução. */
+    @GetMapping("/companies/{id}/nfe")
+    NfeSearches.State companyNfe(Authentication principal, @PathVariable UUID id) {
+        company(principal, id);
+        return nfeSearches().state(id);
+    }
+
+    @GetMapping("/companies/{id}/nfe/execucoes")
+    List<NfeSearches.Run> companyNfeHistory(Authentication principal, @PathVariable UUID id) {
+        company(principal, id);
+        return nfeSearches().history(id);
+    }
+
+    @GetMapping("/companies/{id}/nfe/execucoes/{run}")
+    tools.jackson.databind.JsonNode companyNfeDetail(Authentication principal, @PathVariable UUID id, @PathVariable UUID run) {
+        company(principal, id);
+        return nfeSearches().detail(id, run);
+    }
+
+    @PostMapping("/companies/{id}/nfe")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    NfeSearches.Run startCompanyNfe(Authentication principal, @PathVariable UUID id, @Valid @RequestBody NfeRequest request) {
+        var company = company(principal, id);
+        var month = YearMonth.parse(request.month());
+        if (month.isAfter(YearMonth.now(ZoneId.of("America/Sao_Paulo")))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        String papel = request.papel() == null ? "EMITIDAS" : request.papel();
+        return nfeSearches().start(company, month, "AMBAS".equals(papel) ? List.of("EMITIDAS", "RECEBIDAS") : List.of(papel));
+    }
+
+    private NfeSearches nfeSearches() {
+        if (nfe == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        return nfe;
     }
 
     private AccessStore.Company company(Authentication principal, UUID id) {
@@ -313,10 +369,17 @@ class AccessController {
     record RecentRun(UUID companyId, CompanyAudits.Run run) {}
     record Session(UUID id, boolean active, boolean administrator, String userName, String csrfHeader, String csrfParameter, String csrfToken) {}
     record LoginForm(String csrfParameter, String csrfToken) {}
-    /** {@code papel}: EMITIDAS (padrão), RECEBIDAS ou AMBAS; {@code base}: COMPETENCIA (padrão, como o portal) ou EMISSAO. */
+    /**
+     * {@code papel}: EMITIDAS (padrão), RECEBIDAS ou AMBAS; {@code base}: COMPETENCIA (padrão, como o portal) ou EMISSAO
+     * (só NFS-e; a NF-e é sempre pelo mês de emissão); {@code modelos}: NFSE (padrão) ou AMBOS (NFS-e e NF-e 55).
+     */
     record AuditRequest(@NotBlank @Pattern(regexp = "[1-9][0-9]{3}-(0[1-9]|1[0-2])") String month,
                         @Pattern(regexp = "EMITIDAS|RECEBIDAS|AMBAS") String papel,
-                        @Pattern(regexp = "COMPETENCIA|EMISSAO") String base) {}
+                        @Pattern(regexp = "COMPETENCIA|EMISSAO") String base,
+                        @Pattern(regexp = "NFSE|AMBOS") String modelos) {}
+    /** {@code papel}: EMITIDAS (padrão), RECEBIDAS ou AMBAS. */
+    record NfeRequest(@NotBlank @Pattern(regexp = "[1-9][0-9]{3}-(0[1-9]|1[0-2])") String month,
+                      @Pattern(regexp = "EMITIDAS|RECEBIDAS|AMBAS") String papel) {}
     record Directory(List<AccessStore.User> users, List<AccessStore.Company> companies, List<AccessStore.Grant> grants) {}
     record NewUser(@NotNull UUID subject, @NotBlank @Size(max = 120) String name) {}
     record NewCredential(@NotBlank @Pattern(regexp = "[a-zA-Z0-9._-]{3,64}") String username,

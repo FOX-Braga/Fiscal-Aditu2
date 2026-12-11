@@ -283,6 +283,40 @@ class IdentitySecurityTest {
     }
 
     @Test
+    void auditoriaCombinadaSemWorkerDeNfeNaoIniciaANfseSozinha() throws Exception {
+        String url = "/api/v1/access/companies/" + COMPANY_A.id() + "/audit";
+        mvc.perform(post(url).with(as(OPERATOR)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"month\":\"2025-10\",\"modelos\":\"AMBOS\"}"))
+                .andExpect(status().isServiceUnavailable());
+        mvc.perform(post(url).with(as(OPERATOR)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"month\":\"2025-10\",\"modelos\":\"NFCE\"}"))
+                .andExpect(status().isBadRequest());
+        verify(audits, never()).start(any(), any(), any(), any());
+    }
+
+    @Test
+    void pesquisaDeNfeExigeVinculoComEmpresaETokenCsrf() throws Exception {
+        String url = "/api/v1/access/companies/" + COMPANY_A.id() + "/nfe";
+        String body = "{\"month\":\"2025-10\",\"papel\":\"AMBAS\"}";
+        mvc.perform(post(url).with(as(OPERATOR)).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        String other = "/api/v1/access/companies/" + UUID.randomUUID();
+        mvc.perform(post(other + "/nfe").with(as(OPERATOR)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(other + "/nfe").with(as(OPERATOR))).andExpect(status().isNotFound());
+        mvc.perform(get(other + "/nfe/execucoes").with(as(OPERATOR))).andExpect(status().isNotFound());
+        mvc.perform(get(other + "/nfe/execucoes/" + UUID.randomUUID()).with(as(OPERATOR))).andExpect(status().isNotFound());
+        mvc.perform(get(url).with(as(STRANGER))).andExpect(status().isForbidden());
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(post(url).with(as(OPERATOR)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"month\":\"2025-10\",\"papel\":\"VENDAS\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(url).with(as(OPERATOR)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"month\":\"2999-01\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void somenteAdministradorComCsrfPodeCadastrarCertificado() throws Exception {
         String url = "/api/v1/access/admin/certificates/pj";
         mvc.perform(get("/api/v1/access/admin/certificates").with(as(OPERATOR))).andExpect(status().isForbidden());
